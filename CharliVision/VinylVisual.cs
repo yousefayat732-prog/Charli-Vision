@@ -452,10 +452,7 @@ public sealed class VinylVisual : FrameworkElement
 			_lastPaletteStep = num6;
 			UpdateResources(AlbumPalette.Lerp(_from, _target, (double)num6 / 24.0));
 		}
-		if (levels != null && levels.Length == 92)
-		{
-			_audio = levels;
-		}
+		_audio = levels != null && levels.Length == 92 ? levels : null;
 		for (int i = 0; i < 92; i++)
 		{
 			double num7 = 0.0;

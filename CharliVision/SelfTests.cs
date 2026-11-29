@@ -56,6 +56,26 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("INFINITY: stable update supersedes matching release candidate but preview never enters stable channel", () =>
+            VisionUpdateService.IsNewer("3.0.0-rc.1","3.0.0") &&
+            !VisionUpdateService.IsNewer("3.0.0","3.0.0-rc.1") &&
+            !VisionUpdateService.IsNewer("3.0.0-rc.1","1.7.4"));
+        Check("INFINITY: profile slots roundtrip without changing sensitive settings", () =>
+        {
+            string root=Path.Combine(Path.GetTempPath(),"vision-profile-test-"+Guid.NewGuid().ToString("N"));
+            try
+            {
+                var s=new AppSettings { LyricsScale=1.2, AutoStart=true, Left=42, GlobalHotkeysEnabled=true };
+                VisionProfiles.Preset(s,"Gaming");
+                VisionProfiles.Save(root,1,s);
+                VisionProfiles.Preset(s,"Cinema");
+                s.LyricsScale=.8;
+                VisionProfiles.Load(root,1,s);
+                return s.GamingMode && s.RenderProfile=="High Refresh" && s.AutoStart && s.Left==42 &&
+                    s.GlobalHotkeysEnabled && Math.Abs(s.LyricsScale-1.2)<1e-9;
+            }
+            finally {if(Directory.Exists(root)) Directory.Delete(root,true);}
+        });
         Check("INFINITY: persistent cache rejects broken cues and respects expiration", () =>
         {
             string root = Path.Combine(Path.GetTempPath(), "vision-cache-test-" + Guid.NewGuid().ToString("N"));

@@ -43,7 +43,10 @@ public sealed class VisionUpdateService
 
 	public static VisionUpdateService Shared { get; } = new VisionUpdateService();
 
-	public string InstalledVersion => typeof(VisionUpdateService).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+	public string InstalledVersion =>
+        (Attribute.GetCustomAttribute(typeof(VisionUpdateService).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute))
+            as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion.Split('+')[0]
+        ?? typeof(VisionUpdateService).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
 
 	public string AvailableVersion { get; private set; } = "—";
 
@@ -56,15 +59,18 @@ public sealed class VisionUpdateService
 	public long InstallerBytes => _update?.TargetFullRelease.Size ?? 0;
 
 	public static bool IsNewer(string current, string candidate)
-	{
-		if (!Version.TryParse(current.TrimStart(new char[2] { 'v', 'V' }), out Version result) || !Version.TryParse(candidate.TrimStart(new char[2] { 'v', 'V' }), out Version result2))
-		{
-			return false;
-		}
-		return result2 > result;
-	}
+    {
+        string installed = current.TrimStart('v','V').Split('+')[0];
+        string target = candidate.TrimStart('v','V').Split('+')[0];
+        // The stable signed feed must never install an unsigned preview.
+        if (!Version.TryParse(target,out var next)) return false;
+        int suffix = installed.IndexOf('-');
+        string core = suffix >= 0 ? installed.Substring(0,suffix) : installed;
+        if (!Version.TryParse(core,out var previous)) return false;
+        return next > previous || (next == previous && suffix >= 0);
+    }
 
-	private static Uri VerifiedAssetUrl(JsonElement asset, string expectedFile)
+    private static Uri VerifiedAssetUrl(JsonElement asset, string expectedFile)
 	{
 		if (!asset.TryGetProperty("name", out var value) || value.GetString() != expectedFile || !asset.TryGetProperty("browser_download_url", out var value2) || !Uri.TryCreate(value2.GetString(), UriKind.Absolute, out Uri result) || result.Scheme != Uri.UriSchemeHttps || !result.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !result.AbsolutePath.StartsWith("/yousefayat732-prog/Charli-Vision/releases/download/", StringComparison.OrdinalIgnoreCase) || !result.AbsolutePath.EndsWith("/" + expectedFile, StringComparison.Ordinal))
 		{

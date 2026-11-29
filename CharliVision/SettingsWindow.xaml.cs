@@ -1139,7 +1139,17 @@ public partial class SettingsWindow : Window, IComponentConnector
 			}
 		});
 		Actions(stackPanel, searchUpdate, button);
-		StackPanel backupCard = Card("BACKUP & WIEDERHERSTELLUNG", "Sichert Einstellungen, lokale Lyrics und Cache mit SHA-256. Vor einem Update wird automatisch ein geprueftes Backup erstellt.");
+		StackPanel profiles = Card("PROFILE & PRESETS", "Speichere deine Darstellung in drei lokalen Profilen. Hotkeys, Update-Einstellungen und Position bleiben erhalten.");
+        Actions(profiles, Button("Gaming", () => { VisionProfiles.Preset(_settings,"Gaming"); SaveSoon(); Select("App"); }),
+            Button("Cinema", () => { VisionProfiles.Preset(_settings,"Cinema"); SaveSoon(); Select("App"); }),
+            Button("Adaptive", () => { VisionProfiles.Preset(_settings,"Adaptive"); SaveSoon(); Select("App"); }));
+        for(int i=1;i<=3;i++)
+        {
+            int slot=i;
+            Actions(profiles, Button($"Profil {slot} speichern", () => { VisionProfiles.Save(SettingsStore.DirectoryPath,slot,_settings); Status($"Profil {slot} gespeichert."); }),
+                Button($"Profil {slot} laden", () => { VisionProfiles.Load(SettingsStore.DirectoryPath,slot,_settings); SaveSoon(); Select("App"); Status($"Profil {slot} geladen."); }));
+        }
+        StackPanel backupCard = Card("BACKUP & WIEDERHERSTELLUNG", "Sichert Einstellungen, lokale Lyrics und Cache mit SHA-256. Vor einem Update wird automatisch ein geprueftes Backup erstellt.");
         TextBlock backupStatus = Text("Noch kein Backup in dieser Sitzung erstellt.", 12, muted: true);
         backupCard.Children.Add(backupStatus);
         bool backupBusy = false;

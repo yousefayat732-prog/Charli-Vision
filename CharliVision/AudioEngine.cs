@@ -35,6 +35,8 @@ public sealed class AudioEngine : IDisposable
 	private double _sumSquares;
 
 	private double _autoGain = 1.0;
+    private long _lastAudioStamp;
+    private readonly double[] _magnitudes = new double[1024];
 
 	public double Sensitivity { get; set; } = 1.0;
 
@@ -97,7 +99,8 @@ public sealed class AudioEngine : IDisposable
 
 	private void CaptureData(object? sender, WaveInEventArgs e)
 	{
-		WaveFormat waveFormat = _capture?.WaveFormat;
+		if (!ReferenceEquals(sender, _capture)) return;
+        WaveFormat waveFormat = _capture?.WaveFormat;
 		if (waveFormat == null)
 		{
 			return;
@@ -160,21 +163,25 @@ public sealed class AudioEngine : IDisposable
 				continue;
 			}
 			FastFourierTransform.FFT(forward: true, 11, _input);
+            for(int bin=1; bin<1024; bin++)
+            {
+                double x=_input[bin].X, y=_input[bin].Y;
+                _magnitudes[bin]=x*x+y*y;
+            }
+            System.Threading.Interlocked.Exchange(ref _lastAudioStamp,System.Diagnostics.Stopwatch.GetTimestamp());
 			double num6 = 0.0;
 			for (int k = 0; k < 92; k++)
 			{
 				double num7 = 0.0;
 				for (int l = _binLow[k]; l < _binHigh[k]; l++)
 				{
-					float x = _input[l].X;
-					float y = _input[l].Y;
-					double num8 = Math.Sqrt(x * x + y * y);
+					double num8 = _magnitudes[l];
 					if (num8 > num7)
 					{
 						num7 = num8;
 					}
 				}
-				float num9 = (float)Math.Sqrt(num7 / 1024.0) * 3f;
+				float num9 = (float)Math.Sqrt(Math.Sqrt(num7) / 1024.0) * 3f;
 				_raw[k] = num9;
 				num6 = Math.Max(num6, num9);
 			}
@@ -207,7 +214,10 @@ public sealed class AudioEngine : IDisposable
 		}
 		lock (_sync)
 		{
-			Array.Copy(_levels, destination, 92);
+			long stamp = System.Threading.Interlocked.Read(ref _lastAudioStamp);
+            if(stamp==0 || System.Diagnostics.Stopwatch.GetElapsedTime(stamp).TotalMilliseconds>300)
+                Array.Clear(destination,0,destination.Length);
+            else Array.Copy(_levels, destination, 92);
 		}
 	}
 
@@ -234,6 +244,7 @@ public sealed class AudioEngine : IDisposable
 		}
 		Available = false;
 		LastRms = 0.0;
+        System.Threading.Interlocked.Exchange(ref _lastAudioStamp,0);
 		_autoGain = 1.0;
 		_position = 0;
 		_sumSquares = 0.0;

@@ -1998,7 +1998,7 @@ public partial class MainWindow : Window, IComponentConnector
 			break;
 		case VisionAction.CycleProfile:
 		{
-			string[] array = new string[3] { "Balanced", "Smooth", "High Refresh" };
+			string[] array = new string[] { "Balanced", "Smooth", "High Refresh", "Adaptive", "Cinematic", "Ultra Light" };
 			int num = Array.IndexOf(array, _settings.RenderProfile);
 			_settings.RenderProfile = array[(num + 1) % array.Length];
 			SavePlacement();
@@ -2012,7 +2012,7 @@ public partial class MainWindow : Window, IComponentConnector
 		FramePacingSample sample = _framePacing.GetSample();
 		using Process process = Process.GetCurrentProcess();
 		string value = ((sample.Samples >= 20) ? $"WPF-Update-Intervall: Ø {sample.MeanMs:F1} ms | P95 {sample.P95Ms:F1} ms | P99 {sample.P99Ms:F1} ms ({sample.Samples} Samples, geschätzte Budgetausfälle {sample.EstimatedMisses})" : "WPF-Framezeiten: nicht messbar – Overlay verdeckt, pausiert oder zu wenige Samples");
-		return $"Spotify: {(((object)_lastTrack == null) ? "keine Sitzung" : (_playing ? "Wiedergabe" : "Pause"))}\nPlayback-Clock: {(_media.Clock.Valid ? "gültig" : "nicht verfügbar")}, Abweichung {_media.Clock.LastErrorMs:F1} ms\nLyrics: {_lyricResult.Quality} · {_lyricResult.Source} · {_lines.Count} Zeilen\nAudio-Loopback: {(_audio.Available ? "aktiv" : "inaktiv")} · RMS {_audio.LastRms:F5}\nVinyl-Renderaufruf: {Vinyl.LastRenderMs:F3} ms · {Vinyl.Quality}\n{value}\nRAM: {(double)process.WorkingSet64 / 1048576.0:F1} MB · Monitore: {Screen.AllScreens.Length}\nWPF-Zeiten sind keine GPU-Present-Zeitstempel.";
+		return $"Spotify: {(((object)_lastTrack == null) ? "keine Sitzung" : (_playing ? "Wiedergabe" : "Pause"))}\nPlayback-Clock: {(_media.Clock.Valid ? "gültig" : "nicht verfügbar")}, Abweichung {_media.Clock.LastErrorMs:F1} ms\nLyrics: {_lyricResult.Quality} · {_lyricResult.Source} · {_lines.Count} Zeilen\nAudio-Loopback: {(_audio.Available ? "aktiv" : "inaktiv")} · RMS {_audio.LastRms:F5}\nVinyl-Renderaufruf: {Vinyl.LastRenderMs:F3} ms · {Vinyl.Quality}\n{value}\nRAM: {(double)process.WorkingSet64 / 1048576.0:F1} MB · Monitore: {Screen.AllScreens.Length}\nZiel: {_settings.RenderProfile} / {_targetFrameMs:F2} ms | Dekoration: {_decorationBudgetMs:F2} ms | UI-Arbeit: {_measuredWorkMs:F2} ms\nGaming: {(_settings.GamingMode && _fullscreenActive ? "aktiv" : "inaktiv")}\nWPF-Zeiten sind keine GPU-Present-Zeitstempel.";
 	}
 
 	internal int SyncOffset(string scope)
