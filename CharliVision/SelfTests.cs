@@ -475,7 +475,9 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			}
 		});
 		Check("V6: playback timeline arriving after metadata retries the right recording", () => MediaController.NeedsDurationRefresh(null, TimeSpan.FromSeconds(187L)) && !MediaController.NeedsDurationRefresh(TimeSpan.FromSeconds(187L), TimeSpan.FromMilliseconds(187700L)) && MediaController.NeedsDurationRefresh(TimeSpan.FromSeconds(187L), TimeSpan.FromSeconds(221L)));
-		Check("V6: automatic retries back off without network flooding", () => LyricsRecoveryPolicy.Delay(1, "Rate-Limit") == TimeSpan.FromSeconds(65L) && LyricsRecoveryPolicy.Delay(2, "ProviderError") == TimeSpan.FromSeconds(130L) && LyricsRecoveryPolicy.Delay(7, "Kein ausreichend passender Liedtext gefunden") == TimeSpan.FromMinutes(5L));
+		Check("OMNISYNC: live QA waits for both duration and distinct tracks",()=>!LiveAcceptance.ShouldFinish(3600,24,3607)&&LiveAcceptance.ShouldFinish(3600,30,3607)&&LiveAcceptance.ShouldFinish(3500,24,7200)&&!LiveAcceptance.MeetsTarget(3500,30));
+
+        Check("V6: automatic retries back off without network flooding", () => LyricsRecoveryPolicy.Delay(1, "Rate-Limit") == TimeSpan.FromSeconds(65L) && LyricsRecoveryPolicy.Delay(2, "ProviderError") == TimeSpan.FromSeconds(130L) && LyricsRecoveryPolicy.Delay(7, "Kein ausreichend passender Liedtext gefunden") == TimeSpan.FromMinutes(5L));
 		Check("V6: before first real timestamp the next real line is visible", () =>
 		{
 			MainWindow mainWindow = new MainWindow();
@@ -1412,7 +1414,18 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 				}
 			}
 		});
-		Check("V10: known different recording is rejected, even for plain text", () =>
+		Check("OMNISYNC: alternate feature/collaboration query recovers exact recording",()=>{
+            using var svc=new LyricsService(new StubLyricsHttp((req,ct)=>{
+                var uri=req.RequestUri!;
+                string query=Uri.UnescapeDataString(uri.Query);
+                if(uri.AbsolutePath=="/api/search"&&query.Contains("track_name=QA Song&artist_name=QA Artist, Guest",StringComparison.Ordinal))
+                    return Task.FromResult(StubLyricsHttp.Json("[{\"id\":876,\"trackName\":\"QA Song\",\"artistName\":\"QA Artist, Guest\",\"albumName\":\"QA Album\",\"duration\":200,\"syncedLyrics\":\"[00:08.00]Synthetic test line\"}]"));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            }));
+            var result=Task.Run(()=>svc.GetAsync("QA Song (feat. Guest)","QA Artist, Guest","QA Album",TimeSpan.FromSeconds(200),CancellationToken.None)).GetAwaiter().GetResult();
+            return result.Quality=="Line"&&result.Source=="LRCLIB (alternative Metadaten)";
+        });
+        Check("V10: known different recording is rejected, even for plain text", () =>
 		{
 			string entries = "[{\"id\":801,\"trackName\":\"November\",\"artistName\":\"JM7\",\"duration\":202,\"plainLyrics\":\"A sample original verse\",\"syncedLyrics\":\"[00:08.00]A sample original verse\"}]";
 			StubLyricsHttp transport = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) => ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json(entries)) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));

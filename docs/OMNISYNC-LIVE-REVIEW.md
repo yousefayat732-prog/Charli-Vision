@@ -1,0 +1,5 @@
+# OMNISYNC live test review
+
+First run: 3600 seconds active, 24 tracks, 720 valid clock samples, 2275 seconds visible lyrics. Second run stopped manually on user request: 2725.54 seconds active, 19 tracks, 545/545 valid clock samples, 1165 seconds visible (890 synchronized). Of the samples, 282 NotFound, 23 Loading, 7 line-sync not visible, 105 word visible, 73 line visible, 55 plain visible. Full acceptance remains incomplete. No personal track history or audio committed.
+
+Changes: honor authentication failures without repeated Better Lyrics requests; preserve provider Retry-After; try one extra structured query using feature-stripped title and full artist list while retaining original recording validation; QA requires both 60 minutes and 30 distinct tracks, with two-hour maximum, and records provider and pipeline state. Rejected unsafe duration relaxation after regression test. Final local strict build: 0 warnings/errors, 161/161 self-tests, 31/31 OMNISYNC tests, v6 overlay exit 0. Synthetic collaboration lookup verified; no post-fix live coverage measured. User requested no new long-run test. Production unchanged. Stable release not approved.

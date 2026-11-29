@@ -2135,7 +2135,7 @@ public partial class MainWindow : Window, IComponentConnector
         var sample=_framePacing.GetSample();
         return new LiveAcceptanceSample(_playing,IsVisible && IsActive && WindowState!=WindowState.Minimized,
             _media.Clock.Valid,LyricsRendererVisible,_songKey,_lyricResult.Quality,
-            _media.Clock.LastErrorMs,sample.P95Ms,sample.P99Ms,sample.Samples,_measuredWorkMs);
+            _media.Clock.LastErrorMs,sample.P95Ms,sample.P99Ms,sample.Samples,_measuredWorkMs,_lyricsPipelineState,_lyricResult.Source,_lyricsService.LastProviderAttempts);
     }
 
     internal string GetLiveDiagnostics()

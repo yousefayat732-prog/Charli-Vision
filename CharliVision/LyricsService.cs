@@ -44,6 +44,7 @@ public sealed class LyricsService : IDisposable
 	private DateTimeOffset _ovhRetryAfter;
 
 	private DateTimeOffset _betterLyricsRetryAfter;
+    private volatile bool _betterAuthorizationUnavailable;
     private volatile bool _enableLrclib=true,_enableBetter=true,_enableOvh=true,_extraWords;
     internal void ConfigureOmni(AppSettings s)
     {
@@ -381,7 +382,8 @@ public sealed class LyricsService : IDisposable
 					{
 						IReadOnlyList<LyricAlternative> readOnlyList = RankAlternatives(jsonDocument2.RootElement, title, artist, album, duration);
 						RememberChoices(key, readOnlyList);
-						LyricAlternative[] array = (from x in readOnlyList
+
+                        LyricAlternative[] array = (from x in readOnlyList
 							orderby QualityScore(x.Quality) descending, x.Score descending
 							select x).ToArray();
 						foreach (LyricAlternative lyricAlternative in array)
@@ -432,7 +434,7 @@ public sealed class LyricsService : IDisposable
 			lrclibError = true;
 		}
 		LyricResult? lyricResult2 = best;
-		if ((lyricResult2 is null || !lyricResult2.Synchronized) && DateTimeOffset.UtcNow >= _lrclibRetryAfter)
+		if (_enableLrclib && (lyricResult2 is null || !lyricResult2.Synchronized) && DateTimeOffset.UtcNow >= _lrclibRetryAfter)
 		{
 			try
 			{
@@ -464,7 +466,43 @@ public sealed class LyricsService : IDisposable
 		{
 			return best;
 		}
-		if (_enableBetter && DateTimeOffset.UtcNow >= _betterLyricsRetryAfter)
+		if(_enableLrclib && DateTimeOffset.UtcNow>=_lrclibRetryAfter && (best==null||QualityScore(best.Quality)<200))
+        {
+            string cleanTitle=Features.Replace(title,"").Trim();
+            string queryArtist=artist.Trim();
+            if(!string.Equals(cleanTitle,title.Trim(),StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(queryArtist,PrimaryArtist(artist),StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    string url="https://lrclib.net/api/search?track_name="+Uri.EscapeDataString(cleanTitle)+"&artist_name="+Uri.EscapeDataString(queryArtist);
+                    LastProviderAttempts++;
+                    using var doc=await FetchJson(url,"LRCLIB",token);
+                    if(doc?.RootElement.ValueKind==JsonValueKind.Array)
+                    {
+                        var alternatives=RankAlternatives(doc.RootElement,title,artist,album,duration);
+                        RememberChoices(key,Alternatives(key).Concat(alternatives).DistinctBy(a=>a.Id).OrderByDescending(a=>QualityScore(a.Quality)).ThenByDescending(a=>a.Score).Take(12).ToArray());
+                        foreach(var candidate in alternatives)
+                        {
+                            if(QualityScore(candidate.Quality)<=QualityScore(best?.Quality??"Keine"))break;
+                            foreach(var entry in doc.RootElement.EnumerateArray())
+                            {
+                                if(GetInt(entry,"id")!=candidate.Id)continue;
+                                var decoded=Decode(entry,"LRCLIB (alternative Metadaten)");
+                                if(QualityScore(decoded.Quality)>QualityScore(best?.Quality??"Keine"))best=decoded;
+                                break;
+                            }
+                            if(best?.Quality=="Word")break;
+                        }
+                    }
+                    if(best?.Synchronized==true)return best;
+                }
+                catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
+                catch(ProviderCooldownException){lrclibError=true;}
+                catch(Exception){lrclibError=true;}
+            }
+        }
+        if (_enableBetter && !_betterAuthorizationUnavailable && DateTimeOffset.UtcNow >= _betterLyricsRetryAfter)
 		{
 			try
 			{
@@ -484,7 +522,7 @@ public sealed class LyricsService : IDisposable
 				{
 					SettingsStore.Log(ex11);
 				}
-				_betterLyricsRetryAfter = DateTimeOffset.UtcNow.AddSeconds(30.0);
+				if(ex11 is not ProviderCooldownException)_betterLyricsRetryAfter = DateTimeOffset.UtcNow.AddSeconds(30.0);
 			}
 		}
 		if (best?.Quality == "Plain")
@@ -682,9 +720,9 @@ public sealed class LyricsService : IDisposable
 			}
 		}
 		return null;
-	}
+    }
 
-	private async Task<JsonDocument?> FetchJson(string url, string provider, CancellationToken token)
+    private async Task<JsonDocument?> FetchJson(string url, string provider, CancellationToken token)
 	{
 		if(provider=="LRCLIB"&&!_enableLrclib || provider=="Better Lyrics"&&!_enableBetter || provider=="lyrics.ovh"&&!_enableOvh)
             throw new ProviderCooldownException();
@@ -714,7 +752,12 @@ public sealed class LyricsService : IDisposable
 			}
 			throw new ProviderCooldownException();
 		}
-		response.EnsureSuccessStatusCode();
+		if(provider=="Better Lyrics" && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            _betterAuthorizationUnavailable=true;
+            throw new ProviderCooldownException();
+        }
+        response.EnsureSuccessStatusCode();
 		if (response.Content.Headers.ContentLength > 750000)
 		{
 			throw new InvalidDataException("Oversized lyrics response");
@@ -1079,7 +1122,7 @@ public sealed class LyricsService : IDisposable
 	public async Task<LyricResult?> TryUpgradeWordsAsync(string title,string artist,string album,TimeSpan? duration,CancellationToken token)
     {
         var result=_enableLrclib?await TryLrclibWordUpgradeAsync(title,artist,album,duration,token):null;
-        if(result!=null||!_extraWords||!_enableBetter||DateTimeOffset.UtcNow<_betterLyricsRetryAfter||_library.HasImport(SongKey(title,artist,album,duration))||_library.SelectedId(SongKey(title,artist,album,duration))>0)return result;
+        if(result!=null||!_extraWords||!_enableBetter||_betterAuthorizationUnavailable||DateTimeOffset.UtcNow<_betterLyricsRetryAfter||_library.HasImport(SongKey(title,artist,album,duration))||_library.SelectedId(SongKey(title,artist,album,duration))>0)return result;
         await _requests.WaitAsync(token);
         try
         {
@@ -1087,7 +1130,7 @@ public sealed class LyricsService : IDisposable
             if(better?.Quality=="Word"){Remember(SongKey(title,artist,album,duration),better);return better;}
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
-        catch(Exception ex){_betterLyricsRetryAfter=DateTimeOffset.UtcNow.AddSeconds(60);SettingsStore.Log(ex);}
+        catch(ProviderCooldownException){} catch(Exception ex){_betterLyricsRetryAfter=DateTimeOffset.UtcNow.AddSeconds(60);SettingsStore.Log(ex);}
         finally{_requests.Release();}
         return null;
     }

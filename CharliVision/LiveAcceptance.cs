@@ -9,13 +9,15 @@ using System.Windows.Threading;
 namespace CharliVision;
 
 internal sealed record LiveAcceptanceSample(bool Playing,bool Visible,bool ClockValid,bool LyricsVisible,
-    string TrackKey,string LyricsQuality,double ClockErrorMs,double FrameP95Ms,double FrameP99Ms,int Frames,double UiWorkMs);
+    string TrackKey,string LyricsQuality,double ClockErrorMs,double FrameP95Ms,double FrameP99Ms,int Frames,double UiWorkMs,string LyricsStage,string Provider,int ProviderAttempts);
 
 internal static class LiveAcceptance
 {
     internal static bool Requested => Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1" &&
         Array.Exists(Environment.GetCommandLineArgs(),arg=>arg=="--infinity-live-qa");
 
+    internal static bool MeetsTarget(double active,int tracks)=>active>=3600 && tracks>=30;
+    internal static bool ShouldFinish(double active,int tracks,double elapsed)=>MeetsTarget(active,tracks)||elapsed>=7200;
     internal static void Start(Application app)
     {
         if(!Requested)throw new InvalidOperationException("Live QA requires isolated QA data.");
@@ -79,14 +81,14 @@ internal static class LiveAcceptance
                     if(!string.IsNullOrEmpty(s.TrackKey))tracks.Add(s.TrackKey);
                     if(s.Frames>=20){worstP95=Math.Max(worstP95,s.FrameP95Ms);worstP99=Math.Max(worstP99,s.FrameP99Ms);}
                     File.AppendAllText(samplesPath,JsonSerializer.Serialize(new {
-                        Elapsed=now,s.ClockValid,s.LyricsVisible,s.LyricsQuality,s.ClockErrorMs,s.FrameP95Ms,s.FrameP99Ms,s.UiWorkMs,RamBytes=ram
+                        Elapsed=now,s.ClockValid,s.LyricsVisible,s.LyricsQuality,s.LyricsStage,s.Provider,s.ProviderAttempts,s.ClockErrorMs,s.FrameP95Ms,s.FrameP99Ms,s.UiWorkMs,RamBytes=ram
                     })+Environment.NewLine);
                 }
                 wasActive=activeNow;
-                if(active>=3600 || now>=7200)
+                if(ShouldFinish(active,tracks.Count,now))
                 {
                     completed=true;
-                    successful=active>=3600 && tracks.Count>=30 && clockValid>=sampleCount*.95;
+                    successful=MeetsTarget(active,tracks.Count) && sampleCount>0 && clockValid>=sampleCount*.95;
                     Save(successful ? "MEASUREMENT_COMPLETE_REVIEW_REQUIRED" : "INCOMPLETE_ACCEPTANCE");
                     timer.Stop();host.Close();return;
                 }
