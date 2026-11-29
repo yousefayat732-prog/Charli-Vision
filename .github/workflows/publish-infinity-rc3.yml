@@ -1,0 +1,74 @@
+name: Publish verified Infinity RC3 preview
+on:
+  push:
+    branches: [release/v3.0.0-rc.3]
+    paths: ['.github/workflows/publish-infinity-rc3.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/release/v3.0.0-rc.3'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the successfully tested Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: charli-vision-v3.0.0-rc.3-unsigned
+          run-id: '46220205382'
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify tested commit and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 46220205382 --json headSha --jq .headSha)" = "50381034215c2bbc201f476cae9706815d106c7e"
+          test "$(gh run view 46220205382 --json conclusion --jq .conclusion)" = success
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          root = Path('candidate')
+          names = ['CharliVision.Desktop-win-Setup.exe', 'CharliVision.Desktop-win-Portable.zip']
+          checks = {}
+          for line in (root/'SHA256SUMS.txt').read_text(encoding='ascii').splitlines():
+              digest, name = line.split(None, 1)
+              checks[name.strip()] = digest.lower()
+          out = []
+          for name in names:
+              file = root/name
+              assert file.is_file() and not file.is_symlink()
+              with file.open('rb') as stream:
+                  actual = hashlib.file_digest(stream, 'sha256').hexdigest()
+              assert actual == checks[name], f'Checksum mismatch: {name}'
+              out.append(f'{actual}  {name}')
+          (root/'SHA256SUMS-preview.txt').write_text('\n'.join(out)+'\n', encoding='ascii')
+          PY
+      - name: Publish manual-download prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          # Charli Vision V3.0 — Project Infinity RC3
+
+          Windows x64 preview. Not the final stable V3.0 release.
+
+          - Duration-aware lyrics motion and improved rendering.
+          - Adaptive refresh, optional Gaming Mode, audio smoothing.
+          - Named profiles, Smart Contrast, multi-monitor placement.
+          - TTML import/export, editor drafts, verified backups and bounded lyrics cache.
+          - Strict build: zero warnings and errors; 159 self-tests and clean Windows installation checks passed.
+
+          Long-duration music, real gaming and full visual acceptance are not complete. A measurable performance gain has not yet been established.
+          The Windows installer is unsigned. SHA-256 hashes are provided for manual verification. The stable automatic-update channel is unchanged; no unsigned update feed is published.
+
+          Tested source: 50381034215c2bbc201f476cae9706815d106c7e
+          Windows validation: https://github.com/yousefayat732-prog/Charli-Vision/actions/runs/46220205382
+          EOF
+          gh release create v3.0.0-rc.3 candidate/CharliVision.Desktop-win-Setup.exe candidate/CharliVision.Desktop-win-Portable.zip candidate/SHA256SUMS-preview.txt --target 50381034215c2bbc201f476cae9706815d106c7e --title "CHARLI VISION V3.0 — PROJECT INFINITY RC3" --notes-file notes.md --prerelease --draft --latest=false
+          gh release edit v3.0.0-rc.3 --draft=false --prerelease --latest=false
+          gh release view v3.0.0-rc.3 --json url,tagName,isPrerelease,isDraft,assets
