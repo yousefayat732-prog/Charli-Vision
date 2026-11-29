@@ -116,7 +116,9 @@ public sealed class LyricsService : IDisposable
 		}
 	}
 
-	public void Invalidate(string songKey)
+	internal void ConfigureDiskCache(int megabytes, int days) => _diskCache?.Configure(megabytes, days);
+
+    public void Invalidate(string songKey)
 	{
 		lock (_lock)
 		{

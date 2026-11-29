@@ -565,7 +565,10 @@ public partial class SettingsWindow : Window, IComponentConnector
 		{
 			_host.OpenLyricsEditor(this);
 		}));
-		StackPanel stackPanel = Card("AKTUELLE QUELLE", _host.LyricsStatus);
+		StackPanel cacheCard = Card("LYRICS CACHE", "Nur automatisch gespeicherte Provider-Ergebnisse. Eigene Lyrics bleiben unberuehrt.");
+        Slider(cacheCard, "Speichergrenze", _settings.LyricsCacheLimitMb, 10, 200, 10, " MB", v => _settings.LyricsCacheLimitMb = (int)Math.Round(v));
+        Slider(cacheCard, "Maximales Alter", _settings.LyricsCacheDays, 1, 90, 1, " Tage", v => _settings.LyricsCacheDays = (int)Math.Round(v));
+        StackPanel stackPanel = Card("AKTUELLE QUELLE", _host.LyricsStatus);
 		stackPanel.Children.Add(Text(_host.LyricsQualityDetails, 12, muted: true));
 		stackPanel.Children.Add(Text("Quellen: LRCLIB (Word/Line/Plain), lyrics.ovh (Plain), eigene Dateien. YouTube Music ist ohne freigegebenen Lyrics-Zugang nicht aktiviert.", 11, muted: true));
 		Actions(stackPanel, Button("Synchronisationsdiagnose kopieren", _host.CopySyncDiagnostics));
@@ -936,13 +939,14 @@ public partial class SettingsWindow : Window, IComponentConnector
 		{
 			_settings.AudioSmoothing = v;
 		});
-		Choice(parent3, "Animationsprofil", new (string, string)[5]
+		Choice(parent3, "Animationsprofil", new (string, string)[6]
 		{
 			("Ultra Light", "Ultra Light"),
 			("Balanced", "Balanced"),
 			("Smooth", "Smooth"),
 			("High Refresh", "High Refresh"),
-			("Cinematic", "Cinematic")
+            ("Adaptive", "Adaptive"),
+            ("Cinematic", "Cinematic")
 		}, _settings.RenderProfile, (string v) =>
 		{
 			_settings.RenderProfile = v;
@@ -951,7 +955,9 @@ public partial class SettingsWindow : Window, IComponentConnector
 				_settings.VinylQuality = "Cinematic";
 			}
 		});
-		Toggle(parent3, "Bewegungen reduzieren", _settings.ReducedMotion, (bool v) =>
+		Toggle(parent3, "Gaming Mode (optional)", _settings.GamingMode, v => _settings.GamingMode = v,
+            "Bei einer Vollbildanwendung werden dekorative Effekte reduziert. Sichtbare Lyrics behalten ihre Zielrate.");
+        Toggle(parent3, "Bewegungen reduzieren", _settings.ReducedMotion, (bool v) =>
 		{
 			_settings.ReducedMotion = v;
 		});
@@ -1133,7 +1139,45 @@ public partial class SettingsWindow : Window, IComponentConnector
 			}
 		});
 		Actions(stackPanel, searchUpdate, button);
-		StackPanel stackPanel2 = Card("DIAGNOSE & HILFE", "Charli Vision benötigt keine kostenpflichtigen API-Keys.");
+		StackPanel backupCard = Card("BACKUP & WIEDERHERSTELLUNG", "Sichert Einstellungen, lokale Lyrics und Cache mit SHA-256. Vor einem Update wird automatisch ein geprueftes Backup erstellt.");
+        TextBlock backupStatus = Text("Noch kein Backup in dieser Sitzung erstellt.", 12, muted: true);
+        backupCard.Children.Add(backupStatus);
+        bool backupBusy = false;
+        Actions(backupCard, Button("Backup erstellen", async () =>
+        {
+            if (backupBusy) return;
+            backupBusy = true;
+            backupStatus.Text = "Backup wird erstellt und geprueft...";
+            try
+            {
+                string path = await Task.Run(() => VisionDataBackup.Create(SettingsStore.DirectoryPath));
+                backupStatus.Text = "Backup geprueft: " + Path.GetFileName(path);
+            }
+            catch (Exception ex) { SettingsStore.Log(ex); backupStatus.Text = "Backup fehlgeschlagen: " + ex.Message; }
+            finally { backupBusy = false; }
+        }), Button("Backup-Ordner", () =>
+        {
+            string folder = Path.Combine(SettingsStore.DirectoryPath, "Backups");
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
+        }), Button("Backup pruefen und exportieren", async () =>
+        {
+            if (backupBusy) return;
+            var picker = new Microsoft.Win32.OpenFileDialog { Filter = "Charli Vision Backup|*.zip", CheckFileExists = true };
+            if (picker.ShowDialog(this) != true) return;
+            backupBusy = true;
+            backupStatus.Text = "Backup wird geprueft...";
+            try
+            {
+                string target = Path.Combine(SettingsStore.DirectoryPath, "Restore-" + Guid.NewGuid().ToString("N"));
+                await Task.Run(() => VisionDataBackup.RestoreToNewDirectory(picker.FileName, target));
+                backupStatus.Text = "Gepruefter Wiederherstellungsordner: " + target + ". Aktive Daten wurden nicht ueberschrieben.";
+                Process.Start(new ProcessStartInfo { FileName = target, UseShellExecute = true });
+            }
+            catch (Exception ex) { SettingsStore.Log(ex); backupStatus.Text = "Wiederherstellung fehlgeschlagen: " + ex.Message; }
+            finally { backupBusy = false; }
+        }));
+        StackPanel stackPanel2 = Card("DIAGNOSE & HILFE", "Charli Vision benötigt keine kostenpflichtigen API-Keys.");
 		stackPanel2.Children.Add(Text(_host.GetLiveDiagnostics(), 12, muted: true));
 		Actions(stackPanel2, Button("Live-Diagnose aktualisieren", () =>
 		{

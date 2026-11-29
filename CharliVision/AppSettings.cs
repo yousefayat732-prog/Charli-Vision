@@ -23,6 +23,9 @@ public sealed class AppSettings
 
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 	public bool PerformanceAutopilot { get; set; }
+    public bool GamingMode { get; set; }
+    public int LyricsCacheLimitMb { get; set; } = 100;
+    public int LyricsCacheDays { get; set; } = 30;
 
 	public string RenderProfile { get; set; } = "Balanced";
 

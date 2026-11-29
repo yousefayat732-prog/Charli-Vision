@@ -125,6 +125,12 @@ public partial class MainWindow : Window, IComponentConnector
 	private double _lastAudioRetry;
 
 	private double _lastOcclusionProbe;
+    private readonly FramePacingScheduler _decorationScheduler = new();
+    private double _lastDecorationTime;
+    private double _monitorHz = 60;
+    private bool _fullscreenActive;
+    private double _measuredWorkMs;
+    private double _decorationBudgetMs;
 
 	private bool _fullyOccluded;
 
@@ -1200,7 +1206,9 @@ public partial class MainWindow : Window, IComponentConnector
 	{
 		_frameScheduler.Reset();
 		_lastTime = _clock.Elapsed.TotalSeconds;
-		_framePacing.Reset();
+        _lastDecorationTime = _lastTime;
+        _decorationScheduler.Reset();
+        _framePacing.Reset();
 		if (!_renderSubscribed)
 		{
 			CompositionTarget.Rendering += RenderTick;
@@ -1236,18 +1244,29 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			_lastOcclusionProbe = totalSeconds;
 			_fullyOccluded = _desktop.IsFullyOccluded();
+            _fullscreenActive = _settings.GamingMode && DisplayProbe.FullscreenForeground();
+            if (_settings.RenderProfile == "Adaptive")
+                _monitorHz = DisplayProbe.RefreshHz(new System.Windows.Interop.WindowInteropHelper(this).Handle);
 		}
-		double num = (_targetFrameMs = FrameBudgetForProfile(_settings.RenderProfile, _fullyOccluded, _settings.PerformanceAutopilot));
+		RenderPlan plan = RenderPolicy.Evaluate(_settings.RenderProfile, _fullyOccluded, _settings.PerformanceAutopilot,
+            _playing, _settings.GamingMode && _fullscreenActive, _monitorHz, _measuredWorkMs);
+        double num = _targetFrameMs = plan.LyricsMs;
+        _decorationBudgetMs = plan.DecorationMs;
 		if (!_frameScheduler.ShouldUpdate(totalSeconds, num))
 		{
 			return;
 		}
-		_framePacing.AddFrame(Stopwatch.GetTimestamp(), num);
+		long workStarted = Stopwatch.GetTimestamp();
+        _framePacing.AddFrame(workStarted, num);
         TickChromatic(totalSeconds);
 		double dt = Math.Max(0.0, totalSeconds - _lastTime);
 		_lastTime = totalSeconds;
-		float[] array = null;
-		if (_audio.Available && _playing)
+		float[] array = _audio.Available && _playing ? _audioFrameLevels : null;
+        if (_decorationScheduler.ShouldUpdate(totalSeconds, plan.DecorationMs))
+        {
+            double decorationDt = _lastDecorationTime > 0 ? Math.Max(0, totalSeconds - _lastDecorationTime) : dt;
+            _lastDecorationTime = totalSeconds;
+            if (_audio.Available && _playing)
 		{
 			_audio.SnapshotInto(_audioFrameLevels);
 			array = _audioFrameLevels;
@@ -1257,7 +1276,7 @@ public partial class MainWindow : Window, IComponentConnector
 			}
 			Vinyl.TargetRotationRpm = ComputeVinylRpm();
 		}
-		Vinyl.Tick(dt, array);
+		Vinyl.Tick(decorationDt, array);
 		if (_forceThemeRefresh)
 		{
 			ApplyTheme();
@@ -1277,9 +1296,13 @@ public partial class MainWindow : Window, IComponentConnector
 				translateTransform2.Y = 11.0 * Math.Sin(totalSeconds * 0.21);
 			}
 		}
-		UpdatePlainReader(dt);
+        }
+        if (_forceThemeRefresh) ApplyTheme();
+        UpdatePlainReader(dt);
 		UpdateLyrics();
-		if (_v6CaptureMode && !_v6CaptureTaken && LyricsRendererVisible)
+        double workMs = Stopwatch.GetElapsedTime(workStarted).TotalMilliseconds;
+        _measuredWorkMs = _measuredWorkMs == 0 ? workMs : _measuredWorkMs * .95 + workMs * .05;
+        if (_v6CaptureMode && !_v6CaptureTaken && LyricsRendererVisible)
 		{
 			CaptureV6LyricsPreview();
 		}
@@ -1865,6 +1888,7 @@ public partial class MainWindow : Window, IComponentConnector
 
 	internal void ApplyControlSettings()
 	{
+        _lyricsService.ConfigureDiskCache(_settings.LyricsCacheLimitMb, _settings.LyricsCacheDays);
 		Vinyl.TargetRotationRpm = ComputeVinylRpm();
 		Vinyl.CoverRotates = _settings.CoverRotates;
 		Vinyl.CenterTransparent = _settings.VinylCenterTransparent;

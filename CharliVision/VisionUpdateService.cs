@@ -214,7 +214,10 @@ public sealed class VisionUpdateService
 					}, token);
 					token.ThrowIfCancellationRequested();
 					Status = "Updatepaket geprüft — Neustart wird vorbereitet";
-					manager.WaitExitThenApplyUpdates(update.TargetFullRelease);
+					Status = "App data backup is being created and verified...";
+                    await Task.Run(() => VisionDataBackup.Create(SettingsStore.DirectoryPath, token), token);
+                    token.ThrowIfCancellationRequested();
+                    manager.WaitExitThenApplyUpdates(update.TargetFullRelease);
 					return true;
 				}
 			}

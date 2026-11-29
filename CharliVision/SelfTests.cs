@@ -56,6 +56,79 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("INFINITY: persistent cache rejects broken cues and respects expiration", () =>
+        {
+            string root = Path.Combine(Path.GetTempPath(), "vision-cache-test-" + Guid.NewGuid().ToString("N"));
+            string key = new string('A', 24);
+            try
+            {
+                var cache = new PersistentLyricsCache(root);
+                cache.Configure(10, 1);
+                var good = new LyricResult(new[] { new LyricLine(TimeSpan.Zero, "original sample") }, "test", true, "LRCLIB", "Line");
+                cache.Write(key, good);
+                if (cache.Read(key)?.Lines.Count != 1) return false;
+                var broken = good with { Lines = new[] { new LyricLine(TimeSpan.FromSeconds(2), "a"), new LyricLine(TimeSpan.FromSeconds(1), "b") } };
+                if (PersistentLyricsCache.Eligible(broken)) return false;
+                File.WriteAllText(Path.Combine(root, key + ".json"), "{broken");
+                if (cache.Read(key) != null) return false;
+                cache.Write(key, good);
+                return cache.Read(key) != null;
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        });
+        Check("INFINITY: adaptive rendering preserves visible lyric budget and throttles decorations", () =>
+        {
+            var high = RenderPolicy.Evaluate("High Refresh", false, false, true, true, 180, 2);
+            var hidden = RenderPolicy.Evaluate("High Refresh", true, true, true, false, 180, 2);
+            var adaptive = RenderPolicy.Evaluate("Adaptive", false, false, true, false, 144, 2);
+            var paused = RenderPolicy.Evaluate("Adaptive", false, false, false, false, 144, 2);
+            return Math.Abs(high.LyricsMs - 1000.0 / 180) < .001 && high.DecorationMs >= 33 &&
+                hidden.LyricsMs == 50 && Math.Abs(adaptive.LyricsMs - 1000.0 / 144) < .001 && paused.LyricsMs >= 33;
+        });
+        Check("INFINITY: settings recover last known good without erasing corrupt data", () =>
+        {
+            string root = Path.Combine(Path.GetTempPath(), "vision-settings-test-" + Guid.NewGuid().ToString("N"));
+            string path = Path.Combine(root, "settings.json");
+            try
+            {
+                SettingsStore.SaveTo(path, new AppSettings { Scale = 1.15 });
+                SettingsStore.SaveTo(path, new AppSettings { Scale = 1.25 });
+                if (Math.Abs(SettingsStore.LoadFrom(path).Scale - 1.25) > 1e-9) return false;
+                File.WriteAllText(path, "{invalid");
+                if (Math.Abs(SettingsStore.LoadFrom(path).Scale - 1.15) > 1e-9) return false;
+                SettingsStore.SaveTo(path, new AppSettings { Scale = 1.3 });
+                return Math.Abs(SettingsStore.LoadFrom(path).Scale - 1.3) < 1e-9 &&
+                    Directory.GetFiles(root, "settings.json.corrupt-*").Length == 1;
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        });
+        Check("INFINITY: verified backup and non-destructive staged restore", () =>
+        {
+            string root = Path.Combine(Path.GetTempPath(), "vision-backup-test-" + Guid.NewGuid().ToString("N"));
+            string data = Path.Combine(root, "source");
+            string restored = Path.Combine(root, "restored");
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(data, "Lyrics"));
+                File.WriteAllText(Path.Combine(data, "settings.json"), "{\"Scale\":1.1}");
+                File.WriteAllText(Path.Combine(data, "Lyrics", "sample.lrc"), "[00:00.10]original test");
+                File.WriteAllText(Path.Combine(data, "unrelated.txt"), "must not be included");
+                string zip = VisionDataBackup.Create(data);
+                if (VisionDataBackup.Verify(zip).Files.Length != 2) return false;
+                VisionDataBackup.RestoreToNewDirectory(zip, restored);
+                if (File.ReadAllText(Path.Combine(restored, "settings.json")) != "{\"Scale\":1.1}" ||
+                    File.Exists(Path.Combine(restored, "unrelated.txt"))) return false;
+                try { VisionDataBackup.RestoreToNewDirectory(zip, restored); return false; } catch (IOException) { }
+                using (var archive = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Update))
+                {
+                    archive.GetEntry("settings.json")!.Delete();
+                    using var writer = new StreamWriter(archive.CreateEntry("settings.json").Open());
+                    writer.Write("{\"Scale\":1.2}");
+                }
+                try { VisionDataBackup.Verify(zip); return false; } catch (InvalidDataException) { return true; }
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        });
         Check("INFINITY: duration-aware word lift stays monotonic and lands continuously", () =>
         {
             foreach (double duration in new[] { .08, .5, 1.5, 4.0 })

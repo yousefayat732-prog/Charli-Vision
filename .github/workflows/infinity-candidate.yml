@@ -30,8 +30,17 @@ jobs:
           $rows = Get-Content "$env:APPDATA/CharliVision-Reconstructed-QA/self-test.txt"
           $pass = @($rows | Where-Object {$_ -like 'PASS:*'}).Count
           $fail = @($rows | Where-Object {$_ -like 'FAIL:*'}).Count
-          if ($pass -lt 147 -or $fail -ne 0) { throw "Self test regression: $pass passed, $fail failed" }
+          if ($pass -lt 151 -or $fail -ne 0) { throw "Self test regression: $pass passed, $fail failed" }
           Write-Host "PASS=$pass FAIL=$fail"
+      - name: Synthetic WPF window and overlay QA
+        shell: pwsh
+        run: |
+          $env:CHARLI_VISION_RECON_QA = '1'
+          $exe = Join-Path $PWD 'bin/Release/net10.0-windows10.0.19041.0/CharliVision.exe'
+          foreach ($test in '--v4-window-qa','--v6-overlay-qa') {
+            $p = Start-Process $exe -ArgumentList $test -PassThru
+            if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw "$test failed" }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

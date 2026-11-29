@@ -12,23 +12,33 @@ public static class SettingsStore
 
 	public static readonly string FilePath = Path.Combine(DirectoryPath, "settings.json");
 
-	public static AppSettings Load()
-	{
-		try
-		{
-			if (File.Exists(FilePath))
-			{
-				return Normalize(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings());
-			}
-		}
-		catch (Exception innerException)
-		{
-			Log(new InvalidDataException("Einstellungen konnten nicht geladen werden. Sichere Standardwerte werden verwendet.", innerException));
-		}
-		return Normalize(new AppSettings());
-	}
+	private static readonly object SaveGate = new();
 
-	private static AppSettings Normalize(AppSettings settings)
+    public static AppSettings Load() => LoadFrom(FilePath);
+
+    internal static AppSettings LoadFrom(string path)
+    {
+        lock (SaveGate)
+        {
+            foreach (string candidate in new[] { path, path + ".last-good" })
+            {
+                if (!File.Exists(candidate)) continue;
+                try
+                {
+                    var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(candidate));
+                    if (settings == null) throw new InvalidDataException("Empty settings document.");
+                    return Normalize(settings);
+                }
+                catch (Exception ex)
+                {
+                    Log(new InvalidDataException("Could not load settings candidate.", ex));
+                }
+            }
+            return Normalize(new AppSettings());
+        }
+    }
+
+    private static AppSettings Normalize(AppSettings settings)
 	{
 		if (settings.Hotkeys == null)
 		{
@@ -48,6 +58,8 @@ public static class SettingsStore
 		settings.AudioSmoothing = Math.Clamp(settings.AudioSmoothing, 0.5, 2.5);
 		settings.LyricsGlow = Math.Clamp(settings.LyricsGlow, 0.0, 1.0);
 		settings.LyricsTextColor = LyricsTextColorMode.Normalize(settings.LyricsTextColor);
+        settings.LyricsCacheLimitMb = Math.Clamp(settings.LyricsCacheLimitMb, 10, 200);
+        settings.LyricsCacheDays = Math.Clamp(settings.LyricsCacheDays, 1, 90);
         settings.BlackInkAccent=BlackInkOptions.Unit(settings.BlackInkAccent,.72);
         settings.BlackInkGlow=BlackInkOptions.Unit(settings.BlackInkGlow,.38);
         settings.BlackInkLift=BlackInkOptions.Unit(settings.BlackInkLift,1);
@@ -61,24 +73,42 @@ public static class SettingsStore
 	}
 
 	public static void Save(AppSettings settings)
-	{
-		try
-		{
-			Directory.CreateDirectory(DirectoryPath);
-			string text = FilePath + ".tmp";
-			File.WriteAllText(text, JsonSerializer.Serialize(settings, new JsonSerializerOptions
-			{
-				WriteIndented = true
-			}));
-			File.Move(text, FilePath, overwrite: true);
-		}
-		catch (Exception innerException)
-		{
-			Log(new IOException("Einstellungen konnten nicht gespeichert werden.", innerException));
-		}
-	}
+    {
+        try { SaveTo(FilePath, settings); }
+        catch (Exception ex) { Log(new IOException("Could not save settings.", ex)); }
+    }
 
-	public static void Log(Exception exception)
+    internal static void SaveTo(string path, AppSettings settings)
+    {
+        lock (SaveGate)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
+                if (!File.Exists(path))
+                {
+                    File.Move(temp, path);
+                    return;
+                }
+                bool valid = false;
+                try { valid = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) != null; }
+                catch (JsonException) { }
+                catch (NotSupportedException) { }
+                if (valid)
+                    File.Replace(temp, path, path + ".last-good", ignoreMetadataErrors: true);
+                else
+                {
+                    File.Copy(path, path + ".corrupt-" + Guid.NewGuid().ToString("N"));
+                    File.Move(temp, path, true);
+                }
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+    }
+
+    public static void Log(Exception exception)
 	{
 		try
 		{
