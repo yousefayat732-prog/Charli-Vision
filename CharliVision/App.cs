@@ -176,7 +176,7 @@ public class App : Application
 		}
 		if(LiveAcceptance.Requested)
         {
-            StartupUri=null;
+            
             LiveAcceptance.Start(this);
             return;
         }
@@ -264,6 +264,6 @@ public class App : Application
 	[GeneratedCode("PresentationBuildTasks", "10.0.12.0")]
 	public void InitializeComponent()
 	{
-		StartupUri = new Uri("MainWindow.xaml", UriKind.Relative);
+		if(!LiveAcceptance.Requested) StartupUri = new Uri("MainWindow.xaml", UriKind.Relative);
 	}
 }
