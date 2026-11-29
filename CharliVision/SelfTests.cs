@@ -56,6 +56,17 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("Lyrics: rate-limit cooldown honors Retry-After and rejects expired deadlines", () =>
+        {
+            var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var duration = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(5));
+            var future = new System.Net.Http.Headers.RetryConditionHeaderValue(now.AddMinutes(3));
+            var past = new System.Net.Http.Headers.RetryConditionHeaderValue(now.AddMinutes(-1));
+            return LyricsService.RateLimitDeadline(duration, now) == now.AddSeconds(5)
+                && LyricsService.RateLimitDeadline(future, now) == now.AddMinutes(3)
+                && LyricsService.RateLimitDeadline(past, now) == now.AddSeconds(60)
+                && LyricsService.RateLimitDeadline(null, now) == now.AddSeconds(60);
+        });
         Check("INFINITY: optional daily backup is due only after its retention interval", () =>
         {
             string root=Path.Combine(Path.GetTempPath(),"vision-daily-backup-"+Guid.NewGuid().ToString("N"));

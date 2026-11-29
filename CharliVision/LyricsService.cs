@@ -722,6 +722,12 @@ public sealed class LyricsService : IDisposable
 		return null;
     }
 
+    internal static DateTimeOffset RateLimitDeadline(System.Net.Http.Headers.RetryConditionHeaderValue? retryAfter, DateTimeOffset now)
+    {
+        DateTimeOffset deadline = retryAfter?.Date ?? (now + (retryAfter?.Delta ?? TimeSpan.FromSeconds(60)));
+        return deadline > now ? deadline : now.AddSeconds(60);
+    }
+
     private async Task<JsonDocument?> FetchJson(string url, string provider, CancellationToken token)
 	{
 		if(provider=="LRCLIB"&&!_enableLrclib || provider=="Better Lyrics"&&!_enableBetter || provider=="lyrics.ovh"&&!_enableOvh)
@@ -736,8 +742,7 @@ public sealed class LyricsService : IDisposable
 		}
 		if (response.StatusCode == HttpStatusCode.TooManyRequests)
 		{
-			TimeSpan timeSpan = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(60L);
-			DateTimeOffset dateTimeOffset = response.Headers.RetryAfter?.Date ?? (DateTimeOffset.UtcNow + timeSpan);
+			DateTimeOffset dateTimeOffset = RateLimitDeadline(response.Headers.RetryAfter, DateTimeOffset.UtcNow);
 			if (provider == "LRCLIB")
 			{
 				_lrclibRetryAfter = dateTimeOffset;
