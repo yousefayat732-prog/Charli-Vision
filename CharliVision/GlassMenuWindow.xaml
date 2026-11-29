@@ -1,0 +1,99 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Window x:Class="CharliVision.GlassMenuWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Charli Vision — Liquid Glass" Icon="/CharliVision.ico" Width="412" Height="786" WindowStyle="None" AllowsTransparency="True" ResizeMode="NoResize" Background="#00FFFFFF" ShowInTaskbar="False" Topmost="False" WindowStartupLocation="Manual" SnapsToDevicePixels="True" xmlns:charlivision="clr-namespace:CharliVision;assembly=CharliVision">
+  <FrameworkElement.Resources>
+    <ResourceDictionary>
+      <SolidColorBrush x:Key="GlassAccent" Color="#FF39DDE6" />
+      <SolidColorBrush x:Key="GlassAccentSoft" Color="#5539DDE6" />
+      <SolidColorBrush x:Key="GlassLine" Color="#7739DDE6" />
+      <SolidColorBrush x:Key="GlassIcon" Color="#FFE5F4FB" />
+      <SolidColorBrush x:Key="GlassIconSoft" Color="#2249C8CE" />
+      <SolidColorBrush x:Key="GlassTextPrimary" Color="#FFF2F9FA" />
+      <SolidColorBrush x:Key="GlassTextSecondary" Color="#FFB8CFD1" />
+      <SolidColorBrush x:Key="GlassTintBrush" Color="#D218252C" />
+      <Style x:Key="MenuRow" TargetType="{x:Type Button}">
+        <Setter Property="Height" Value="27" />
+        <Setter Property="Margin" Value="0,0.5" />
+        <Setter Property="Padding" Value="6,0" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="#00FFFFFF" />
+        <Setter Property="Background" Value="#17070F13" />
+        <Setter Property="Foreground" Value="{DynamicResource GlassTextPrimary}" />
+        <Setter Property="FrameworkElement.Cursor" Value="Hand" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="{x:Type Button}">
+              <Border Name="Cell" CornerRadius="8" BorderThickness="{TemplateBinding Control.BorderThickness}" BorderBrush="{TemplateBinding Control.BorderBrush}" Background="{TemplateBinding Control.Background}" Padding="{TemplateBinding Control.Padding}">
+                <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch" />
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="UIElement.IsMouseOver" Value="True">
+                  <Setter TargetName="Cell" Value="{DynamicResource GlassAccent}" Property="Border.BorderBrush" />
+                  <Setter TargetName="Cell" Value="{DynamicResource GlassAccentSoft}" Property="Border.Background" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                  <Setter TargetName="Cell" Value="{DynamicResource GlassAccentSoft}" Property="Border.Background" />
+                </Trigger>
+                <Trigger Property="UIElement.IsKeyboardFocused" Value="True">
+                  <Setter TargetName="Cell" Property="Border.BorderBrush" Value="#EEFFFFFF" />
+                </Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
+      <Style x:Key="GlassScroll" TargetType="{x:Type ScrollBar}">
+        <Setter Property="Width" Value="7" />
+        <Setter Property="Background" Value="#170B1619" />
+        <Setter Property="Foreground" Value="{DynamicResource GlassAccent}" />
+      </Style>
+    </ResourceDictionary>
+  </FrameworkElement.Resources>
+  <Grid Margin="13,8,13,10">
+    <Border Name="OuterShell" CornerRadius="28" BorderThickness="1.4" BorderBrush="{DynamicResource GlassAccent}" Background="#00FFFFFF">
+      <UIElement.Effect>
+        <DropShadowEffect BlurRadius="17" ShadowDepth="0" Color="#FF0CC9D3" Opacity=".24" />
+      </UIElement.Effect>
+      <Grid Name="GlassContentGrid" ClipToBounds="True">
+        <Image Name="Backdrop" Opacity=".82" IsHitTestVisible="False" Stretch="Fill" SnapsToDevicePixels="True">
+          <UIElement.Effect>
+            <BlurEffect Radius="14" RenderingBias="Performance" />
+          </UIElement.Effect>
+        </Image>
+        <Border Name="GlassTint" Background="#640A2225" CornerRadius="27" IsHitTestVisible="False" />
+        <Grid Margin="15,7,15,8">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="58" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+          <Grid Row="0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="49" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="29" />
+            </Grid.ColumnDefinitions>
+            <Path Grid.ColumnSpan="3" Height="58" Width="355" IsHitTestVisible="False" VerticalAlignment="Top" HorizontalAlignment="Right" Opacity=".48" Data="M160,57 C220,50 259,2 355,6 L355,23 C295,24 271,62 160,57" StrokeThickness="1.2" Stroke="{DynamicResource GlassAccent}" Fill="{DynamicResource GlassAccentSoft}" />
+            <Image Grid.Column="0" Source="/CharliVision.ico" Width="38" Height="38" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock Text="CHARLI VISION" FontSize="19.5" FontWeight="Black" FontFamily="Segoe UI Variable Display,Segoe UI" Foreground="{DynamicResource GlassTextPrimary}" />
+              <TextBlock Text="Musik · Lyrics · Visualizer" FontFamily="Segoe UI Variable Text,Segoe UI" Foreground="{DynamicResource GlassTextSecondary}" FontSize="11" />
+            </StackPanel>
+            <Button Grid.Column="2" Content="×" ToolTip="Schließen" Foreground="{DynamicResource GlassIcon}" Background="#00FFFFFF" BorderThickness="0" FontSize="23" Cursor="Hand" Click="CloseClicked" />
+            <Path Grid.ColumnSpan="3" VerticalAlignment="Bottom" Margin="0,0,0,1" Stroke="{DynamicResource GlassLine}" StrokeThickness=".7" Data="M0,0 L358,0" Stretch="Fill" Height="1" />
+          </Grid>
+          <ScrollViewer Name="MenuScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
+            <StackPanel Name="MenuItems" Margin="0,0,4,0" />
+          </ScrollViewer>
+        </Grid>
+      </Grid>
+    </Border>
+    <Popup Name="Flyout" AllowsTransparency="True" Placement="Custom" StaysOpen="True" PopupAnimation="Fade">
+      <Border Name="FlyoutShell" CornerRadius="17" Padding="10" Background="#99102B30" BorderThickness="1.2" BorderBrush="{DynamicResource GlassAccent}">
+        <UIElement.Effect>
+          <DropShadowEffect Color="#FF00C8D5" BlurRadius="17" ShadowDepth="0" Opacity=".37" />
+        </UIElement.Effect>
+        <StackPanel Name="FlyoutItems" Width="236" />
+      </Border>
+    </Popup>
+  </Grid>
+</Window>

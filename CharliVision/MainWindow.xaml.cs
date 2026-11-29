@@ -1,0 +1,2287 @@
+using System;
+using System.CodeDom.Compiler;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Forms;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace CharliVision;
+
+public partial class MainWindow : Window, IComponentConnector
+{
+	private readonly AppSettings _settings = SettingsStore.Load();
+
+	private readonly MediaController _media = new MediaController();
+
+	private readonly AudioEngine _audio = new AudioEngine();
+
+	private readonly MusicTempoEstimator _tempo = new MusicTempoEstimator();
+
+	private readonly DesktopLayer _desktop;
+
+	private readonly LyricsService _lyricsService = new LyricsService();
+
+	private readonly LyricMotion _lyricMotion;
+
+	private readonly LyricsSyncSettings _syncSettings = new LyricsSyncSettings();
+
+	private string _songKey = "";
+
+	private string? _deviceKey;
+
+	private long _trackDetectedStamp;
+
+	private double _lastLyricsReadyMs;
+
+	private int _devicePollCounter;
+
+	private CancellationTokenSource? _lyricsCancellation;
+
+	private IReadOnlyList<LyricLine> _lines = Array.Empty<LyricLine>();
+
+	private TrackState? _lastTrack;
+
+	private LyricResult _lyricResult = LyricResult.Unavailable("Noch keine Suche");
+
+	private string _plainLyrics = "";
+
+	private double _plainReaderElapsed;
+
+	private double _plainScrollPrevious;
+
+	private int _lyricsRecoveryAttempts;
+
+	private DateTimeOffset? _lyricsNextRetryAt;
+
+	private string _lyricsPipelineState = "Idle";
+
+	private string _lyricsLastError = "";
+
+	private int _activeLyricIndex = -100;
+
+	private long _lyricClockRevision;
+
+	private TimeSpan? _lastLyricPosition;
+
+	private AlbumPalette _appliedPalette = AlbumPalette.Default;
+
+	private readonly ChromaticDesignEngine _chromatic = new ChromaticDesignEngine();
+
+	private int _diagnosticWritePending;
+
+	private double _chromaticLastTime;
+
+	private readonly DispatcherTimer _mediaTimer = new DispatcherTimer
+	{
+		Interval = TimeSpan.FromMilliseconds(280L)
+	};
+
+	private readonly FramePacingStats _framePacing = new FramePacingStats();
+
+	private readonly FramePacingScheduler _frameScheduler = new FramePacingScheduler();
+
+	private readonly float[] _audioFrameLevels = new float[92];
+
+	private bool _renderSubscribed;
+
+	private double _targetFrameMs = 16.67;
+
+	private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+	private readonly NotifyIcon _tray = new NotifyIcon();
+
+	private string _displayKey = "";
+
+	private bool _polling;
+
+	private bool _moveMode;
+
+	private bool _playing;
+
+	private bool _closing;
+
+	private double _lastTime;
+
+	private double _lastDiagnostic;
+
+	private double _lastAudioRetry;
+
+	private double _lastOcclusionProbe;
+
+	private bool _fullyOccluded;
+
+	private readonly bool _diagnostics = Environment.GetEnvironmentVariable("CHARLI_VISION_DIAGNOSTICS") == "1";
+
+	private readonly bool _v6CaptureMode = Environment.GetEnvironmentVariable("CHARLI_VISION_V6_CAPTURE") == "1";
+
+	private bool _v6CaptureTaken;
+
+	private SettingsWindow? _settingsWindow;
+
+	private GlassMenuWindow? _glassMenu;
+
+	private HotkeyManager? _hotkeys;
+
+	private AlbumPalette _lastAlbumPalette = AlbumPalette.Default;
+
+	private bool _colorModeWasEnabled = true;
+
+	private double _lastRenderedLyricsScale = 1.0;
+
+	private bool _lastRenderedReducedMotion;
+
+	private bool _lastHighContrast;
+
+	private string _lastLyricsTextColor = "Auto";
+
+	private bool _forceThemeRefresh = true;
+
+	private LyricsEditorWindow? _lyricsEditor;
+
+	internal ChromaticTokens DesignTokens => _chromatic.Tokens;
+
+	internal string CurrentTrackForAlignment
+	{
+		get
+		{
+			if ((object)_lastTrack != null && !_lastTrack.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase))
+			{
+				return _lastTrack.Artist + " — " + _lastTrack.Title;
+			}
+			return "";
+		}
+	}
+
+	internal bool HasPlainLyrics
+	{
+		get
+		{
+			if (_lyricResult.Quality == "Plain" && _settings.PlainLyricsReader)
+			{
+				return !string.IsNullOrWhiteSpace(_plainLyrics);
+			}
+			return false;
+		}
+	}
+
+	private double LyricsViewportWidth => Math.Max(120.0, 576.0 - _settings.LyricsSpacing);
+
+	internal AlbumPalette ActivePalette => _chromatic.Tokens.Palette;
+
+	internal bool LyricsRendererVisible
+	{
+		get
+		{
+			if (TitleRegion.Visibility == Visibility.Visible)
+			{
+				if (PlainLyricsReader.Visibility != Visibility.Visible || string.IsNullOrWhiteSpace(PlainLyricsText.Text))
+				{
+					if (LyricsStack.Visibility == Visibility.Visible)
+					{
+						return _lyricMotion.HasVisibleText;
+					}
+					return false;
+				}
+				return true;
+			}
+			return false;
+		}
+	}
+
+	internal string SynchronizedActiveText => _lyricMotion.ActiveText;
+
+	internal bool SynchronizedContextVisible => _lyricMotion.HasContext;
+
+	internal string LyricsStatus => $"{_lyricResult.Source} · {_lyricResult.Quality} · {_lyricResult.Status}";
+
+	internal string LyricsQualityDetails
+	{
+		get
+		{
+			string value = _lyricResult.Quality switch
+			{
+				"Word" => "Echte Wortzeitstempel der ausgewählten Quelle", 
+				"Line" => "Echte Zeilenzeitstempel der ausgewählten Quelle", 
+				"Plain" => "Lesetext ohne echte Zeitstempel; Navigation nur geschätzt", 
+				_ => "Keine ausreichend passenden Songtexte", 
+			};
+			string source = _lyricResult.Source;
+			if (source == null)
+			{
+				goto IL_00b0;
+			}
+			string text;
+			if (!source.StartsWith("LRCLIB", StringComparison.Ordinal))
+			{
+				if (!(source == "Eigene Datei") && !(source == "Lokale Audioausrichtung"))
+				{
+					goto IL_00b0;
+				}
+				text = "Eigenes lokales Material; keine öffentliche Versionsprüfung";
+			}
+			else
+			{
+				text = "Titel, Künstler und Aufnahmeversion geprüft; Album/Dauer soweit verfügbar";
+			}
+			goto IL_00b7;
+			IL_00b7:
+			string value2 = text;
+			DateTimeOffset? lyricsNextRetryAt = _lyricsNextRetryAt;
+			string text2 = ((!lyricsNextRetryAt.HasValue) ? "nicht geplant" : lyricsNextRetryAt.GetValueOrDefault().ToLocalTime().ToString("HH:mm:ss"));
+			string value3 = (((object)_lastTrack != null) ? (_lastTrack.Artist + " – " + _lastTrack.Title) : "Noch kein Spotify-Titel");
+			return $"Track: {value3} | Zustand: {_lyricsPipelineState}\nFormat: {_lyricResult.Quality} | {value}\nQuelle: {_lyricResult.Source} | {value2}\nZeilen: {_lines.Count} | Tatsächlicher Renderer: " + (LyricsRendererVisible ? "sichtbar" : "ausgeblendet") + "\n" + $"Aktueller Offset: {_syncSettings.EffectiveMs(_songKey, _deviceKey):+0;-0;0} ms | " + "Zwischenspeicher: " + (_lyricsService.LastCacheHit ? "ja" : "nein") + " | " + $"Anfragen: {_lyricsService.LastProviderAttempts} | " + "Automatischer Neuversuch: " + text2 + "\n" + ((_lyricsLastError.Length > 0) ? ("Letzter Hinweis: " + _lyricsLastError) : "");
+			IL_00b0:
+			text = "Aufnahmeversion nicht unabhängig bestätigt";
+			goto IL_00b7;
+		}
+	}
+
+	internal event Action<ChromaticTokens>? ChromaticPaletteChanged;
+    internal System.Windows.Media.Color CurrentLyricsAccent=>_chromatic.Tokens.Palette.Accent;
+
+	public MainWindow()
+	{
+		InitializeComponent();
+		ImageBrush opacityMask = AtmosphereMask.Create();
+		LyricsAtmosphere.OpacityMask = opacityMask;
+		LyricsAtmosphereSecondary.OpacityMask = opacityMask;
+		LyricsAtmosphere.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(52, 99, 130));
+		LyricsAtmosphereSecondary.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(65, 137, 145));
+		LyricsAtmosphere.RenderTransform = new TranslateTransform();
+		LyricsAtmosphereSecondary.RenderTransform = new TranslateTransform();
+		if (Enum.TryParse<VinylQuality>(_settings.VinylQuality, ignoreCase: true, out var result))
+		{
+			Vinyl.SetQuality(result);
+		}
+		Vinyl.CoverRotates = _settings.CoverRotates;
+		_deviceKey = LyricsSyncSettings.DeviceKey();
+		_lyricMotion = new LyricMotion(LyricsStack);
+		ConfigureLyricMotion();
+		_chromatic.Changed += OnChromaticChanged;
+		_chromatic.SetTarget(AlbumPalette.Neutral, immediate: true);
+		_lastHighContrast = _settings.HighContrastLyrics;
+		_colorModeWasEnabled = _settings.AlbumColorsEnabled;
+		_lastRenderedLyricsScale = _settings.LyricsScale;
+		_lastRenderedReducedMotion = _settings.ReducedMotion;
+		_desktop = new DesktopLayer(this);
+		_settings.AlwaysOnTop = false;
+		_settings.Scale = Math.Clamp(_settings.Scale, 0.65, 1.65);
+		Width = 980.0 * _settings.Scale;
+		Height = 380.0 * _settings.Scale;
+		Topmost = false;
+		double? left = _settings.Left;
+		if (left.HasValue)
+		{
+			double valueOrDefault = left.GetValueOrDefault();
+			left = _settings.Top;
+			if (left.HasValue)
+			{
+				double valueOrDefault2 = left.GetValueOrDefault();
+				if (PositionOnScreen(valueOrDefault, valueOrDefault2))
+				{
+					Left = valueOrDefault;
+					Top = valueOrDefault2;
+					goto IL_0422;
+				}
+			}
+		}
+		Left = Math.Max(0.0, SystemParameters.WorkArea.Left + (SystemParameters.WorkArea.Width - Width) / 2.0);
+		Top = Math.Max(0.0, SystemParameters.WorkArea.Top + (SystemParameters.WorkArea.Height - Height) / 2.0);
+		goto IL_0422;
+		IL_0422:
+		SourceInitialized += (object? _, EventArgs _) =>
+		{
+			UpdateWindowStyles();
+			_desktop.Attach();
+			_hotkeys = new HotkeyManager(this, _settings, ExecuteAction);
+		};
+		_media.Changed += OnTrackChanged;
+		_media.RefreshRequested += () =>
+		{
+			if (!_closing)
+			{
+				Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(async () =>
+				{
+					await PollNow();
+				}));
+			}
+		};
+		_mediaTimer.Tick += PollTimerTick;
+		Vinyl.MouseLeftButtonDown += Vinyl_MouseLeftButtonDown;
+		Loaded += (object _, RoutedEventArgs _) =>
+		{
+			ApplyControlSettings();
+			SetupTray();
+			SavePlacement();
+			_desktop.QueuePlacement();
+			StartFrameUpdates();
+			_mediaTimer.Start();
+			PollNow();
+			if (_settings.AutomaticUpdateChecks)
+			{
+				VisionUpdateService.Shared.CheckAsync();
+			}
+		};
+		StateChanged += (object? _, EventArgs _) =>
+		{
+			if (WindowState == WindowState.Minimized)
+			{
+				HideOverlay();
+			}
+		};
+		LocationChanged += (object? _, EventArgs _) =>
+		{
+			if (!_closing && IsLoaded)
+			{
+				SavePlacement();
+			}
+		};
+		Closing += OnClosing;
+	}
+
+	private static bool PositionOnScreen(double x, double y)
+	{
+		return Screen.AllScreens.Any((Screen screen) => x >= (double)(screen.Bounds.Left - 100) && x < (double)screen.Bounds.Right && y >= (double)(screen.Bounds.Top - 100) && y < (double)screen.Bounds.Bottom);
+	}
+
+	private void SetupTray()
+	{
+		try
+		{
+			string processPath = Environment.ProcessPath;
+			_tray.Icon = ((processPath != null) ? System.Drawing.Icon.ExtractAssociatedIcon(processPath) : SystemIcons.Application);
+		}
+		catch
+		{
+			_tray.Icon = SystemIcons.Application;
+		}
+		_tray.Text = "Charli Vision – Spotify Visualizer";
+		ContextMenuStrip menu = new ContextMenuStrip();
+		Item("Glasmenü öffnen", OpenSettings);
+		Item("Erweiterte Einstellungen", () =>
+		{
+			OpenAdvancedSettings();
+		});
+		Item("Charli Vision anzeigen", ShowOverlay);
+		Item("Overlay ausblenden", HideOverlay);
+		Item("Klickdurchlässigkeit umschalten", ToggleClickThrough);
+		Item("Mit Windows starten umschalten", ToggleAutoStart);
+		Item("Lyrics erneut suchen", () =>
+		{
+			ManualSearchAsync();
+		});
+		Item("LRC-Datei importieren", ImportOwnLrc);
+		Item("Automatische Lyrics-Suche umschalten", ToggleLyricsAuto);
+		menu.Items.Add(new ToolStripSeparator());
+		Item("Charli Vision beenden", Close);
+		_tray.ContextMenuStrip = menu;
+		_tray.DoubleClick += (object? _, EventArgs _) =>
+		{
+			Dispatcher.BeginInvoke(new Action(ShowOverlay));
+		};
+		_tray.Visible = true;
+		void Item(string label, Action action)
+		{
+			menu.Items.Add(label, null, (object? _, EventArgs _) =>
+			{
+				Dispatcher.BeginInvoke(action);
+			});
+		}
+	}
+
+	private async void PollTimerTick(object? sender, EventArgs e)
+	{
+		await PollNow();
+	}
+
+	private async Task PollNow()
+	{
+		if (_polling || _closing)
+		{
+			return;
+		}
+		_polling = true;
+		try
+		{
+			await _media.PollAsync();
+			if (++_devicePollCounter >= 35)
+			{
+				_devicePollCounter = 0;
+				string text = LyricsSyncSettings.DeviceKey();
+				if (_deviceKey != text)
+				{
+					_deviceKey = text;
+					_activeLyricIndex = -100;
+				}
+			}
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+		}
+		finally
+		{
+			_polling = false;
+		}
+	}
+
+	internal static string IdentityForLyrics(TrackState state)
+	{
+		return state.Title + "\n" + state.Artist + "\n" + state.Album + "\n" + Math.Round(state.Duration?.TotalSeconds ?? 0.0);
+	}
+
+	private void OnTrackChanged(TrackState state)
+	{
+		if (!Dispatcher.CheckAccess())
+		{
+			Dispatcher.BeginInvoke((Action)(() =>
+			{
+				OnTrackChanged(state);
+			}));
+			return;
+		}
+		string text = IdentityForLyrics(state);
+		bool flag = _displayKey != text;
+		_displayKey = text;
+		if (flag)
+		{
+			_trackDetectedStamp = Stopwatch.GetTimestamp();
+			_tempo.Reset();
+			Vinyl.TargetRotationRpm = _settings.VinylBaseRpm;
+			_songKey = LyricsSyncSettings.SongKey(state.Title, state.Artist, state.Album, state.Duration);
+		}
+		_playing = state.Playing;
+		_lastTrack = state;
+		if (_playing && IsVisible)
+		{
+			if (!_audio.Running || !_audio.Available)
+			{
+				_audio.Stop();
+				_audio.Start();
+			}
+		}
+		else
+		{
+			_audio.Stop();
+		}
+		Vinyl.SetTrack(state.Playing, state.Cover, flag);
+		if (flag)
+		{
+			_lyricsCancellation?.Cancel();
+			_lyricsCancellation?.Dispose();
+			_lyricsCancellation = new CancellationTokenSource();
+			_lines = Array.Empty<LyricLine>();
+			_lyricResult = LyricResult.Unavailable(_settings.AutoLyricsSearch ? "Automatische Suche" : "Automatische Suche deaktiviert");
+			_plainLyrics = "";
+			_plainReaderElapsed = 0.0;
+			_lyricsRecoveryAttempts = 0;
+			_lyricsNextRetryAt = null;
+			bool flag2 = !state.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase);
+			_lyricsPipelineState = (flag2 ? "Searching" : "Offline");
+			_lyricsLastError = "";
+			_activeLyricIndex = -100;
+			ClearLyrics();
+			CancellationToken token = _lyricsCancellation.Token;
+			if (_settings.AutoLyricsSearch || _lyricsService.Library.HasImport(_songKey))
+			{
+				LoadLyricsAsync(state, text, token);
+			}
+			AnalyzeColorsAsync(state.Cover, text, token);
+		}
+	}
+
+	private async Task AnalyzeColorsAsync(BitmapSource? art, string identity, CancellationToken token)
+	{
+		try
+		{
+			AlbumPalette albumPalette = ((art != null) ? (await Task.Run(() => AlbumPalette.Analyze(art), token)) : AlbumPalette.Neutral);
+			AlbumPalette albumPalette2 = albumPalette;
+			if (!token.IsCancellationRequested && !_closing && !(_displayKey != identity))
+			{
+				_lastAlbumPalette = albumPalette2;
+				SetChromaticTarget(_settings.AlbumColorsEnabled ? albumPalette2 : AlbumPalette.Neutral);
+			}
+		}
+		catch (OperationCanceledException)
+		{
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+		}
+	}
+
+	private async Task LoadLyricsAsync(TrackState state, string identity, CancellationToken token, bool force = false)
+	{
+		if (state.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase))
+		{
+			return;
+		}
+		try
+		{
+			_lyricsPipelineState = "Loading";
+			LyricResult lyricResult = await Task.Run(() => _lyricsService.GetAsync(state.Title, state.Artist, state.Album, state.Duration, token, force), token);
+			if (token.IsCancellationRequested || _closing || _displayKey != identity)
+			{
+				return;
+			}
+			_lyricsPipelineState = lyricResult.Quality switch
+			{
+				"Word" => "WordSynced", 
+				"Line" => "LineSynced", 
+				"Plain" => "PlainLyrics", 
+				_ => (lyricResult.Status.Contains("Rate", StringComparison.OrdinalIgnoreCase) || lyricResult.Status.Contains("nicht erreichbar", StringComparison.OrdinalIgnoreCase)) ? "ProviderError" : "NotFound", 
+			};
+			_lyricsLastError = ((lyricResult.Quality == "Keine") ? lyricResult.Status : "");
+			_lyricResult = lyricResult;
+			_plainLyrics = lyricResult.PlainText ?? "";
+			_plainReaderElapsed = 0.0;
+			_lines = lyricResult.Lines;
+			_lastLyricsReadyMs = (double)(Stopwatch.GetTimestamp() - _trackDetectedStamp) * 1000.0 / (double)Stopwatch.Frequency;
+			_activeLyricIndex = -100;
+			if (!lyricResult.Synchronized)
+			{
+				ClearLyrics();
+				if (lyricResult.Quality == "Plain" && _settings.PlainLyricsReader)
+				{
+					ShowPlainLyrics();
+				}
+				if (lyricResult.Quality == "Keine" && _settings.AutoLyricsSearch)
+				{
+					ShowUnavailableLyrics(lyricResult.Status);
+					if (lyricResult.Status != "Instrumentaltitel")
+					{
+						ScheduleLyricsRecoveryAsync(state, identity, token, lyricResult.Status);
+					}
+				}
+				else if (lyricResult.Quality == "Plain" && _lyricsService.LastCacheHit && !force && _settings.AutoLyricsSearch)
+				{
+					RefreshCachedPlainAsync(state, identity, token);
+				}
+				return;
+			}
+			UpdateLyrics();
+			if (!lyricResult.Lines.Any((LyricLine line) =>
+			{
+				IReadOnlyList<LyricWord> words = line.Words;
+				return words != null && words.Count > 0;
+			}))
+			{
+				LyricResult lyricResult2 = await Task.Run(() => _lyricsService.TryUpgradeWordsAsync(state.Title, state.Artist, state.Album, state.Duration, token), token);
+				if (lyricResult2 != null && !token.IsCancellationRequested && !_closing && _displayKey == identity)
+				{
+					_lyricResult = lyricResult2;
+					_lines = lyricResult2.Lines;
+					_activeLyricIndex = -100;
+					UpdateLyrics();
+				}
+			}
+		}
+		catch (OperationCanceledException)
+		{
+		}
+		catch (Exception ex2)
+		{
+			SettingsStore.Log(ex2);
+			if (token.IsCancellationRequested || !(_displayKey == identity))
+			{
+				return;
+			}
+			_lyricsPipelineState = "ProviderError";
+			_lyricsLastError = ex2.GetType().Name;
+			if (!LyricsRendererVisible)
+			{
+				ClearLyrics();
+				if (_settings.AutoLyricsSearch)
+				{
+					ShowUnavailableLyrics("Lyrics-Anbieter derzeit nicht erreichbar");
+				}
+			}
+			if (_settings.AutoLyricsSearch)
+			{
+				ScheduleLyricsRecoveryAsync(state, identity, token, "Lyrics-Anbieter derzeit nicht erreichbar");
+			}
+		}
+	}
+
+	private void ShowUnavailableLyrics(string status)
+	{
+		LyricsStack.Visibility = Visibility.Collapsed;
+		LyricsUnavailable.Text = ((status == "Instrumentaltitel") ? "Instrumentaltitel — kein Gesang" : "Keine passenden Lyrics verfügbar. Rechtsklick für Suche oder Import.");
+		LyricsUnavailable.Visibility = Visibility.Visible;
+		TitleRegion.Visibility = Visibility.Visible;
+	}
+
+	private async Task RefreshCachedPlainAsync(TrackState state, string identity, CancellationToken token)
+	{
+		_ = 1;
+		try
+		{
+			await Task.Delay(TimeSpan.FromSeconds(2L), token);
+			if (!_closing && !token.IsCancellationRequested && !(_displayKey != identity))
+			{
+				await LoadLyricsAsync(state, identity, token, force: true);
+			}
+		}
+		catch (OperationCanceledException)
+		{
+		}
+	}
+
+	private async Task ScheduleLyricsRecoveryAsync(TrackState state, string identity, CancellationToken token, string status)
+	{
+		if (_closing || token.IsCancellationRequested || identity != _displayKey || !_settings.AutoLyricsSearch)
+		{
+			return;
+		}
+		TimeSpan timeSpan = LyricsRecoveryPolicy.Delay(++_lyricsRecoveryAttempts, status);
+		_lyricsNextRetryAt = DateTimeOffset.UtcNow + timeSpan;
+		try
+		{
+			await Task.Delay(timeSpan, token);
+			if (!_closing && !token.IsCancellationRequested && !(identity != _displayKey) && _settings.AutoLyricsSearch && !(_lyricResult.Quality != "Keine"))
+			{
+				_lyricsNextRetryAt = null;
+				await LoadLyricsAsync(state, identity, token, force: true);
+			}
+		}
+		catch (OperationCanceledException)
+		{
+		}
+	}
+
+	internal bool ImportAlignedLyrics(string lyricsfile)
+	{
+		if (_closing || string.IsNullOrWhiteSpace(_songKey) || string.IsNullOrWhiteSpace(CurrentTrackForAlignment))
+		{
+			return false;
+		}
+		try
+		{
+			_lyricsService.Library.ImportWords(_songKey, lyricsfile);
+			ManualSearchAsync();
+			return true;
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+			return false;
+		}
+	}
+
+	internal void OpenLyricsEditor(Window? owner = null)
+	{
+		if (_closing || (object)_lastTrack == null || string.IsNullOrWhiteSpace(_songKey))
+		{
+			return;
+		}
+		LyricsEditorWindow lyricsEditor = _lyricsEditor;
+		if (lyricsEditor != null && lyricsEditor.IsLoaded)
+		{
+			_lyricsEditor.Activate();
+			return;
+		}
+		_lyricsEditor = new LyricsEditorWindow(this, _songKey, _lyricResult);
+		if (owner != null && owner.IsVisible)
+		{
+			_lyricsEditor.Owner = owner;
+		}
+		_lyricsEditor.Closed += (object? _, EventArgs _) =>
+		{
+			_lyricsEditor = null;
+		};
+		_lyricsEditor.Show();
+	}
+
+	private void BackupCurrentUserLyrics(string key)
+	{
+		LyricsLibrary library = _lyricsService.Library;
+		string import = library.GetImport(key);
+		string importWords = library.GetImportWords(key);
+		if (string.IsNullOrWhiteSpace(import) && string.IsNullOrWhiteSpace(importWords))
+		{
+			return;
+		}
+		string text = Path.Combine(SettingsStore.DirectoryPath, "LyricsEditBackups");
+		Directory.CreateDirectory(text);
+		string text2 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).Substring(0, 16);
+		string text3 = DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff", CultureInfo.InvariantCulture);
+		if (!string.IsNullOrWhiteSpace(import))
+		{
+			File.WriteAllText(Path.Combine(text, text2 + "-" + text3 + ".lrc"), import);
+		}
+		if (!string.IsNullOrWhiteSpace(importWords))
+		{
+			File.WriteAllText(Path.Combine(text, text2 + "-" + text3 + ".yaml"), importWords);
+		}
+		foreach (FileInfo item in (from x in Directory.GetFiles(text, text2 + "-*")
+			select new FileInfo(x) into x
+			orderby x.CreationTimeUtc descending
+			select x).Skip(16))
+		{
+			try
+			{
+				item.Delete();
+			}
+			catch
+			{
+			}
+		}
+		foreach (FileInfo item2 in (from x in Directory.GetFiles(text)
+			select new FileInfo(x) into x
+			orderby x.CreationTimeUtc descending
+			select x).Skip(250))
+		{
+			try
+			{
+				item2.Delete();
+			}
+			catch
+			{
+			}
+		}
+	}
+
+	internal bool SaveEditedLyrics(string key, string raw, string mode)
+	{
+		if (_closing || _songKey != key || (object)_lastTrack == null)
+		{
+			return false;
+		}
+		try
+		{
+			LyricsEditorDocument.Validate(raw, mode);
+			BackupCurrentUserLyrics(key);
+			LyricsLibrary library = _lyricsService.Library;
+			string import = library.GetImport(key);
+			string importWords = library.GetImportWords(key);
+			try
+			{
+				library.DeleteImport(key);
+				if (mode == "Word")
+				{
+					library.ImportWords(key, raw);
+				}
+				else
+				{
+					library.Import(key, raw);
+				}
+			}
+			catch
+			{
+				library.DeleteImport(key);
+				if (!string.IsNullOrWhiteSpace(import))
+				{
+					library.Import(key, import);
+				}
+				if (!string.IsNullOrWhiteSpace(importWords))
+				{
+					library.ImportWords(key, importWords);
+				}
+				throw;
+			}
+			ManualSearchAsync();
+			return true;
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+			return false;
+		}
+	}
+
+	internal bool RestoreOnlineLyrics(string key)
+	{
+		if (_closing || _songKey != key)
+		{
+			return false;
+		}
+		try
+		{
+			BackupCurrentUserLyrics(key);
+			_lyricsService.Library.DeleteImport(key);
+			ManualSearchAsync();
+			return true;
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+			return false;
+		}
+	}
+
+	private void ToggleLyricsAuto()
+	{
+		_settings.AutoLyricsSearch = !_settings.AutoLyricsSearch;
+		SavePlacement();
+		if (_settings.AutoLyricsSearch && _lines.Count == 0)
+		{
+			ManualSearchAsync();
+		}
+	}
+
+	private async Task ManualSearchAsync()
+	{
+		TrackState lastTrack = _lastTrack;
+		if ((object)lastTrack != null && !lastTrack.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase))
+		{
+			_lyricsCancellation?.Cancel();
+			_lyricsCancellation?.Dispose();
+			_lyricsCancellation = new CancellationTokenSource();
+			_lyricsService.Invalidate(_songKey);
+			_lyricsRecoveryAttempts = 0;
+			_lyricsNextRetryAt = null;
+			_lyricsPipelineState = "Searching";
+			_lyricsLastError = "";
+			_lines = Array.Empty<LyricLine>();
+			_plainLyrics = "";
+			_lyricResult = LyricResult.Unavailable("Erneute Suche");
+			_activeLyricIndex = -100;
+			ClearLyrics();
+			await LoadLyricsAsync(lastTrack, _displayKey, _lyricsCancellation.Token, force: true);
+		}
+	}
+
+	private void ImportOwnLrc()
+	{
+		if ((object)_lastTrack == null || string.IsNullOrEmpty(_songKey))
+		{
+			return;
+		}
+		try
+		{
+			Microsoft.Win32.OpenFileDialog openFileDialog = new Microsoft.Win32.OpenFileDialog
+			{
+				Title = "Eigene synchronisierte LRC-Datei importieren",
+				Filter = "LRC oder TXT (*.lrc;*.txt)|*.lrc;*.txt|LRC (*.lrc)|*.lrc",
+				CheckFileExists = true,
+				Multiselect = false
+			};
+			if (openFileDialog.ShowDialog() == true)
+			{
+				FileInfo fileInfo = new FileInfo(openFileDialog.FileName);
+				if (fileInfo.Length <= 0 || fileInfo.Length > 200000)
+				{
+					throw new InvalidDataException("Datei ist leer oder größer als 200 KB.");
+				}
+				string text = File.ReadAllText(openFileDialog.FileName);
+				if (Path.GetExtension(openFileDialog.FileName).Equals(".lrc", StringComparison.OrdinalIgnoreCase) && LyricsService.ParseLrc(text).Count == 0)
+				{
+					throw new InvalidDataException("LRC-Datei enthält keine gültigen Zeitmarken.");
+				}
+				_lyricsService.Library.Import(_songKey, text);
+				ManualSearchAsync();
+			}
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+			_tray.ShowBalloonTip(2300, "Charli Vision", "LRC-Import fehlgeschlagen.", ToolTipIcon.Warning);
+		}
+	}
+
+	private void RemoveOwnLrc()
+	{
+		_lyricsService.Library.DeleteImport(_songKey);
+		ManualSearchAsync();
+	}
+
+	private async Task SearchAlternativesAsync()
+	{
+		TrackState song = _lastTrack;
+		CancellationToken token = _lyricsCancellation?.Token ?? CancellationToken.None;
+		if ((object)song == null || song.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase))
+		{
+			return;
+		}
+		string identity = _displayKey;
+		try
+		{
+			IReadOnlyList<LyricAlternative> readOnlyList = await Task.Run(() => _lyricsService.FindAlternativesAsync(song.Title, song.Artist, song.Album, song.Duration, token), token);
+			if (!token.IsCancellationRequested && !_closing && !(_displayKey != identity))
+			{
+				_tray.ShowBalloonTip(2300, "Charli Vision", (readOnlyList.Count > 0) ? $"{readOnlyList.Count} passende Versionen gefunden. Rechtsklick für Auswahl." : "Keine weiteren sicher passenden Versionen gefunden.", ToolTipIcon.Info);
+			}
+		}
+		catch (OperationCanceledException)
+		{
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+		}
+	}
+
+	private async Task ChooseLyricsAsync(int id)
+	{
+		TrackState track = _lastTrack;
+		if ((object)track == null || _lyricsCancellation == null)
+		{
+			return;
+		}
+		string identity = _displayKey;
+		CancellationToken token = _lyricsCancellation.Token;
+		try
+		{
+			LyricResult lyricResult = await Task.Run(() => _lyricsService.ChooseAlternativeAsync(id, track.Title, track.Artist, track.Album, track.Duration, token), token);
+			if ((object)lyricResult != null && !_closing && !token.IsCancellationRequested && !(identity != _displayKey))
+			{
+				_lyricResult = lyricResult;
+				_plainLyrics = lyricResult.PlainText ?? "";
+				_plainReaderElapsed = 0.0;
+				_lines = lyricResult.Lines;
+				_activeLyricIndex = -100;
+				ClearLyrics();
+				if (lyricResult.Synchronized)
+				{
+					UpdateLyrics();
+				}
+				else if (lyricResult.Quality == "Plain" && _settings.PlainLyricsReader)
+				{
+					ShowPlainLyrics();
+				}
+			}
+		}
+		catch (OperationCanceledException)
+		{
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+		}
+	}
+
+	private void ShowPlainLyrics()
+	{
+		if (!_settings.PlainLyricsReader || string.IsNullOrWhiteSpace(_plainLyrics))
+		{
+			ClearLyrics();
+			return;
+		}
+		string text = _plainLyrics.Replace("\r", "").Trim();
+		if (text.Length == 0)
+		{
+			ClearLyrics();
+			return;
+		}
+		_lyricMotion.Clear();
+		_plainReaderElapsed = 0.0;
+		_plainScrollPrevious = 0.0;
+		LyricsUnavailable.Visibility = Visibility.Collapsed;
+		LyricsStack.Visibility = Visibility.Collapsed;
+		PlainLyricsText.Text = text;
+		PlainLyricsReader.ScrollToTop();
+		PlainLyricsReader.Visibility = Visibility.Visible;
+		TitleRegion.Visibility = Visibility.Visible;
+	}
+
+	private void UpdatePlainReader(double dt)
+	{
+		if (PlainLyricsReader.Visibility != Visibility.Visible || !_playing)
+		{
+			return;
+		}
+		_plainReaderElapsed += dt;
+		double num = _plainReaderElapsed - _plainScrollPrevious;
+		if (!(num < 0.06))
+		{
+			_plainScrollPrevious = _plainReaderElapsed;
+			double scrollableHeight = PlainLyricsReader.ScrollableHeight;
+			double target = PlainLyricsNavigator.Target(scrollableHeight, _media.Clock.Estimated(), _media.Clock.Duration, _plainReaderElapsed);
+			double num2 = PlainLyricsNavigator.Smooth(PlainLyricsReader.VerticalOffset, target, scrollableHeight, num);
+			if (Math.Abs(num2 - PlainLyricsReader.VerticalOffset) > 0.3)
+			{
+				PlainLyricsReader.ScrollToVerticalOffset(num2);
+			}
+		}
+	}
+
+	private void ClearLyrics(bool resetIndex = true)
+	{
+		if (resetIndex)
+		{
+			_activeLyricIndex = -100;
+		}
+		TitleRegion.Visibility = Visibility.Collapsed;
+		LyricsUnavailable.Visibility = Visibility.Collapsed;
+		LyricsUnavailable.Text = "";
+		LyricsStack.Visibility = Visibility.Visible;
+		PlainLyricsReader.Visibility = Visibility.Collapsed;
+		PlainLyricsText.Text = "";
+		_plainReaderElapsed = 0.0;
+		_plainScrollPrevious = 0.0;
+		_lyricMotion.Clear();
+	}
+
+	internal static double LineTransitionMs(double forwardGap, double backwardGap, double? bpm)
+	{
+		double num = Math.Min(forwardGap, backwardGap) * 0.42;
+		if (bpm.HasValue && bpm.GetValueOrDefault() >= 140.0)
+		{
+			num *= 0.86;
+		}
+		else if (bpm.HasValue && bpm.GetValueOrDefault() <= 80.0)
+		{
+			num *= 1.1;
+		}
+		return Math.Clamp(num, 55.0, 320.0);
+	}
+
+	private bool ConfigureLyricMotion()
+	{
+		return _lyricMotion.Configure(LyricsViewportWidth, _settings.LyricsScale, _settings.HighContrastLyrics, _settings.LyricsGlow);
+	}
+
+	private void UpdateLyrics()
+	{
+		if (_lines.Count == 0)
+		{
+			return;
+		}
+		double totalSeconds = _clock.Elapsed.TotalSeconds;
+		PrecisionPlaybackClock clock = _media.Clock;
+		TimeSpan? lastLyricPosition = _syncSettings.Apply(clock.Estimated(), _songKey, _deviceKey);
+		bool flag = _lyricClockRevision != clock.PositionRevision || (_lastLyricPosition.HasValue && !lastLyricPosition.HasValue);
+		_lyricClockRevision = clock.PositionRevision;
+		_lastLyricPosition = lastLyricPosition;
+		int activeLyricIndex = _activeLyricIndex;
+		int num = -1;
+		if (lastLyricPosition.HasValue)
+		{
+			TimeSpan valueOrDefault = lastLyricPosition.GetValueOrDefault();
+			if (flag || activeLyricIndex < -1 || (activeLyricIndex >= 0 && valueOrDefault < _lines[activeLyricIndex].Time))
+			{
+				num = LyricsService.ActiveAt(_lines, valueOrDefault);
+			}
+			else
+			{
+				num = activeLyricIndex;
+				if (num + 1 < _lines.Count && _lines[num + 1].Time <= valueOrDefault)
+				{
+					num++;
+					if (num + 1 < _lines.Count && _lines[num + 1].Time <= valueOrDefault)
+					{
+						num = LyricsService.ActiveAt(_lines, valueOrDefault);
+					}
+				}
+			}
+		}
+		if ((num != activeLyricIndex) | flag)
+		{
+			_activeLyricIndex = num;
+			if (num >= 0 && string.IsNullOrWhiteSpace(_lines[num].Text))
+			{
+				ClearLyrics(resetIndex: false);
+				return;
+			}
+			double duration = 0.0;
+			if (!flag && !_settings.ReducedMotion && activeLyricIndex >= -1 && num >= 0 && num == activeLyricIndex + 1 && _lyricMotion.HasVisibleText)
+			{
+				TimeSpan time = _lines[num].Time;
+				double num2 = ((num + 1 < _lines.Count) ? (_lines[num + 1].Time - time).TotalMilliseconds : 700.0);
+				double backwardGap = ((activeLyricIndex >= 0) ? (time - _lines[activeLyricIndex].Time).TotalMilliseconds : num2);
+				duration = LineTransitionMs(num2, backwardGap, _tempo.EstimatedBpm) / 1000.0;
+			}
+			_lyricMotion.Show(_lines, num, totalSeconds, duration);
+			LyricsUnavailable.Visibility = Visibility.Collapsed;
+			PlainLyricsReader.Visibility = Visibility.Collapsed;
+			LyricsStack.Visibility = Visibility.Visible;
+			TitleRegion.Visibility = ((!_lyricMotion.HasVisibleText) ? Visibility.Collapsed : Visibility.Visible);
+		}
+		_lyricMotion.Tick(totalSeconds);
+		if (lastLyricPosition.HasValue)
+		{
+			TimeSpan valueOrDefault2 = lastLyricPosition.GetValueOrDefault();
+			_lyricMotion.SetPlayback(valueOrDefault2, !_settings.ReducedMotion);
+			if (clock.Playing && num + 1 < _lines.Count && (_lines[num + 1].Time - valueOrDefault2).TotalMilliseconds <= 180.0 * clock.Rate)
+			{
+				_lyricMotion.PrepareNextEdge(_lines, num);
+			}
+		}
+	}
+
+	private void SetChromaticTarget(AlbumPalette palette)
+    {
+        _chromatic.SetTarget(palette, _settings.ReducedMotion || !IsVisible);
+        _chromaticLastTime = _clock.Elapsed.TotalSeconds;
+    }
+
+    private void TickChromatic(double now)
+    {
+        if (!_chromatic.Transitioning) return;
+        _chromatic.Tick(Math.Max(0, now - _chromaticLastTime), _settings.ReducedMotion);
+        _chromaticLastTime = now;
+    }
+
+    private void OnChromaticChanged(ChromaticTokens tokens)
+	{
+		Vinyl.SetPaletteImmediate(tokens.Palette);
+		_forceThemeRefresh = true;
+		ApplyTheme();
+		ChromaticPaletteChanged?.Invoke(tokens);
+	}
+
+	private void ApplyTheme()
+	{
+		AlbumPalette palette = _chromatic.Tokens.Palette;
+		System.Windows.Media.Color accent = palette.Accent;
+		System.Windows.Media.Color accent2 = _appliedPalette.Accent;
+		if (_forceThemeRefresh || Math.Abs(accent.R - accent2.R) + Math.Abs(accent.G - accent2.G) + Math.Abs(accent.B - accent2.B) >= 5)
+		{
+			_forceThemeRefresh = false;
+			_appliedPalette = palette;
+			System.Windows.Media.Color color = LyricsTextColorMode.Primary(_settings.LyricsTextColor, palette, _settings.HighContrastLyrics);
+			SolidColorBrush solidColorBrush = new SolidColorBrush(color);
+			solidColorBrush.Freeze();
+			System.Windows.Media.Color muted = LyricsTextColorMode.Secondary(_settings.LyricsTextColor, palette, _settings.HighContrastLyrics);
+			if (LyricsAtmosphere.Background is SolidColorBrush solidColorBrush2)
+			{
+				solidColorBrush2.Color = palette.Accent;
+			}
+			if (LyricsAtmosphereSecondary.Background is SolidColorBrush solidColorBrush3)
+			{
+				solidColorBrush3.Color = palette.Secondary;
+			}
+			PlainLyricsText.Foreground = solidColorBrush;
+			_lyricMotion.ApplyTheme(LyricsTextColorMode.IsManual(_settings.LyricsTextColor) ? color : palette.Accent, color, muted);
+            _lyricMotion.ConfigureBlack(BlackInkOptions.From(_settings),palette.Accent);
+		}
+	}
+
+	internal static double FrameBudgetForProfile(string profile, bool fullyOccluded, bool userEnabledAutopilot)
+	{
+		double num;
+		switch (profile)
+		{
+		case "Ultra Light":
+			num = 33.333333333333336;
+			break;
+		case "Balanced":
+			num = 16.666666666666668;
+			break;
+		case "High Refresh":
+			num = 5.555555555555555;
+			break;
+		case "Smooth":
+		case "Cinematic":
+			num = 8.333333333333334;
+			break;
+		default:
+			num = 8.333333333333334;
+			break;
+		}
+		double num2 = num;
+		if (!(userEnabledAutopilot & fullyOccluded))
+		{
+			return num2;
+		}
+		return Math.Max(num2, 50.0);
+	}
+
+	private void StartFrameUpdates()
+	{
+		_frameScheduler.Reset();
+		_lastTime = _clock.Elapsed.TotalSeconds;
+		_framePacing.Reset();
+		if (!_renderSubscribed)
+		{
+			CompositionTarget.Rendering += RenderTick;
+			_renderSubscribed = true;
+		}
+	}
+
+	private void StopFrameUpdates()
+	{
+		if (_renderSubscribed)
+		{
+			CompositionTarget.Rendering -= RenderTick;
+			_renderSubscribed = false;
+			_frameScheduler.Reset();
+			_framePacing.Reset();
+		}
+	}
+
+	private void RenderTick(object? sender, EventArgs e)
+	{
+		if (!IsVisible || _closing)
+		{
+			return;
+		}
+		double totalSeconds = _clock.Elapsed.TotalSeconds;
+		if (_playing && !_audio.Available && totalSeconds - _lastAudioRetry > 5.0)
+		{
+			_lastAudioRetry = totalSeconds;
+			_audio.Stop();
+			_audio.Start();
+		}
+		if (totalSeconds - _lastOcclusionProbe > 0.85)
+		{
+			_lastOcclusionProbe = totalSeconds;
+			_fullyOccluded = _desktop.IsFullyOccluded();
+		}
+		double num = (_targetFrameMs = FrameBudgetForProfile(_settings.RenderProfile, _fullyOccluded, _settings.PerformanceAutopilot));
+		if (!_frameScheduler.ShouldUpdate(totalSeconds, num))
+		{
+			return;
+		}
+		_framePacing.AddFrame(Stopwatch.GetTimestamp(), num);
+        TickChromatic(totalSeconds);
+		double dt = Math.Max(0.0, totalSeconds - _lastTime);
+		_lastTime = totalSeconds;
+		float[] array = null;
+		if (_audio.Available && _playing)
+		{
+			_audio.SnapshotInto(_audioFrameLevels);
+			array = _audioFrameLevels;
+			if (_settings.AdaptiveVinylTempoEnabled)
+			{
+				_tempo.Observe(totalSeconds, _audioFrameLevels);
+			}
+			Vinyl.TargetRotationRpm = ComputeVinylRpm();
+		}
+		Vinyl.Tick(dt, array);
+		if (_forceThemeRefresh)
+		{
+			ApplyTheme();
+		}
+		LyricsAtmosphere.Opacity = (_settings.LyricsAtmosphereEnabled ? (_settings.LyricsAtmosphereStrength * ((_settings.ReducedMotion || !_playing) ? 0.93 : (0.93 + 0.07 * Math.Sin(totalSeconds * 0.72)))) : 0.0);
+		LyricsAtmosphereSecondary.Opacity = (_settings.LyricsAtmosphereEnabled ? (_settings.LyricsAtmosphereStrength * 0.6) : 0.0);
+		if (_settings.LyricsAtmosphereEnabled && !_settings.ReducedMotion && _playing)
+		{
+			if (LyricsAtmosphere.RenderTransform is TranslateTransform translateTransform)
+			{
+				translateTransform.X = 12.0 * Math.Sin(totalSeconds * 0.23);
+				translateTransform.Y = 9.0 * Math.Cos(totalSeconds * 0.19);
+			}
+			if (LyricsAtmosphereSecondary.RenderTransform is TranslateTransform translateTransform2)
+			{
+				translateTransform2.X = 15.0 * Math.Cos(totalSeconds * 0.17);
+				translateTransform2.Y = 11.0 * Math.Sin(totalSeconds * 0.21);
+			}
+		}
+		UpdatePlainReader(dt);
+		UpdateLyrics();
+		if (_v6CaptureMode && !_v6CaptureTaken && LyricsRendererVisible)
+		{
+			CaptureV6LyricsPreview();
+		}
+		if (!_diagnostics || !(totalSeconds - _lastDiagnostic > 2.0))
+		{
+			return;
+		}
+		_lastDiagnostic = totalSeconds;
+		FramePacingSample sample = _framePacing.GetSample();
+		try
+		{
+			string diagnostic = $"SpotifyPlaying={_playing}; LoopbackAvailable={_audio.Available}; Peak={array?.Max():F4}; AudioRms={_audio.LastRms:F5}; AudioGain={_audio.NormalizationGain:F1}; VinylRenderMs={Vinyl.LastRenderMs:F2}; GrooveCount={Vinyl.GrooveCount}; VinylQuality={Vinyl.Quality}; FullyOccluded={_fullyOccluded}; ClockValid={_media.Clock.Valid}; ClockSec={_media.Clock.Estimated()?.TotalSeconds:F2}; DurationSec={_media.Clock.Duration.TotalSeconds:F0}; LyricsCount={_lines.Count}; WordSyncedLines={Enumerable.Count(_lines, (LyricLine x) =>
+			{
+				IReadOnlyList<LyricWord> words = x.Words;
+				return words != null && words.Count > 0;
+			})}; ClockSampleAgeMs={_media.Clock.SampleAgeMs:F1}; ClockErrorMs={_media.Clock.LastErrorMs:F1}; PollMs={_media.LastPollMs:F1}; MetadataMs={_media.LastMetadataQueryMs:F1}; RecognizeMs={_media.LastRecognitionDelayMs:F1}; LyricsReadyMs={_lastLyricsReadyMs:F1}; LookupMs={_lyricsService.LastLookupMs:F1}; CacheHit={_lyricsService.LastCacheHit}; LyricsProvider={_lyricResult.Source}; LyricsQuality={_lyricResult.Quality}; ProviderRequests={_lyricsService.LastProviderAttempts}; LyricsOffsetMs={_syncSettings.EffectiveMs(_songKey, _deviceKey)}; TextVisible={TitleRegion.Visibility == Visibility.Visible}; ActualLyricsVisible={LyricsRendererVisible}; PlainChars={PlainLyricsText.Text.Length}; ActiveChars={_lyricMotion.ActiveText.Length}; LyricsStage={_lyricsPipelineState}; RetryAttempts={_lyricsRecoveryAttempts}; NextRetry={_lyricsNextRetryAt?.ToString("HH:mm:ss") ?? "none"}; Palette={Vinyl.CurrentPalette.Accent}; FPSIntervalMs={_targetFrameMs:F2}; FrameMeanMs={sample.MeanMs:F2}; FrameP95Ms={sample.P95Ms:F2}; FrameP99Ms={sample.P99Ms:F2}; FrameMaxMs={sample.MaxMs:F2}; FrameSampleCount={_framePacing.Count}; EstimatedFrameMisses={_framePacing.EstimatedMisses}";
+            QueueDiagnostic(diagnostic);
+		}
+		catch
+		{
+		}
+	}
+
+	private void QueueDiagnostic(string snapshot)
+    {
+        if (Interlocked.CompareExchange(ref _diagnosticWritePending, 1, 0) != 0) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                Directory.CreateDirectory(SettingsStore.DirectoryPath);
+                string path = Path.Combine(SettingsStore.DirectoryPath, "test-status.txt");
+                string temp = path + ".tmp";
+                File.WriteAllText(temp, snapshot);
+                File.Move(temp, path, true);
+            }
+            catch (Exception ex) { SettingsStore.Log(ex); }
+            finally { Interlocked.Exchange(ref _diagnosticWritePending, 0); }
+        });
+    }
+
+    private void CaptureV6LyricsPreview()
+	{
+		if (_v6CaptureTaken || TitleRegion.ActualWidth < 200.0 || TitleRegion.ActualHeight < 80.0)
+		{
+			return;
+		}
+		_v6CaptureTaken = true;
+		Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+		{
+			try
+			{
+				int num = (int)Math.Ceiling(TitleRegion.ActualWidth);
+				int num2 = (int)Math.Ceiling(TitleRegion.ActualHeight);
+				RenderTargetBitmap renderTargetBitmap = new RenderTargetBitmap(num, num2, 96.0, 96.0, PixelFormats.Pbgra32);
+				DrawingVisual drawingVisual = new DrawingVisual();
+				using (DrawingContext drawingContext = drawingVisual.RenderOpen())
+				{
+					VisualBrush brush = new VisualBrush(TitleRegion);
+					drawingContext.DrawRectangle(brush, null, new Rect(0.0, 0.0, num, num2));
+				}
+				renderTargetBitmap.Render(drawingVisual);
+				PngBitmapEncoder pngBitmapEncoder = new PngBitmapEncoder
+				{
+					Frames = { BitmapFrame.Create(renderTargetBitmap) }
+				};
+				Directory.CreateDirectory(SettingsStore.DirectoryPath);
+				using FileStream stream = File.Create(Path.Combine(SettingsStore.DirectoryPath, "v6-live-lyrics-preview.png"));
+				pngBitmapEncoder.Save(stream);
+			}
+			catch (Exception exception)
+			{
+				SettingsStore.Log(exception);
+			}
+		}));
+	}
+
+	private void Vinyl_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+	{
+		if (!_settings.PositionLocked && (_moveMode || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
+		{
+			_moveMode = false;
+			Cursor = System.Windows.Input.Cursors.Arrow;
+			try
+			{
+				DragMove();
+				SavePlacement();
+			}
+			catch (Exception exception)
+			{
+				SettingsStore.Log(exception);
+			}
+			e.Handled = true;
+		}
+	}
+
+	private async void Vinyl_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+	{
+		if (e.Handled || _moveMode || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+		{
+			return;
+		}
+		try
+		{
+			await _media.Toggle();
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+		}
+	}
+
+	private void TitleRegion_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+	{
+		if (!_settings.PositionLocked && (_moveMode || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
+		{
+			_moveMode = false;
+			try
+			{
+				DragMove();
+				SavePlacement();
+			}
+			catch (Exception exception)
+			{
+				SettingsStore.Log(exception);
+			}
+			e.Handled = true;
+		}
+	}
+
+	private void Vinyl_MouseWheel(object sender, MouseWheelEventArgs e)
+	{
+		if (!_media.ChangeSpotifyVolume((e.Delta > 0) ? 0.05f : (-0.05f)))
+		{
+			NotifyUnavailable();
+		}
+		e.Handled = true;
+	}
+
+	private void NotifyUnavailable()
+	{
+		_tray.ShowBalloonTip(1500, "Charli Vision", "Spotify-Lautstärke nicht verfügbar. Windows-Lautstärke wurde nicht verändert.", ToolTipIcon.Info);
+	}
+
+	private void Vinyl_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+	{
+		OpenSettings();
+		e.Handled = true;
+	}
+
+	private System.Windows.Controls.ContextMenu BuildMenu()
+	{
+		System.Windows.Controls.ContextMenu menu = new System.Windows.Controls.ContextMenu
+		{
+			Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(22, 19, 21)),
+			Foreground = System.Windows.Media.Brushes.White,
+			BorderBrush = new SolidColorBrush(Vinyl.CurrentPalette.Accent)
+		};
+		Add("▶  Wiedergabe / Pause", () =>
+		{
+			SafeMedia(_media.Toggle);
+		});
+		Add("⏭  Nächster Titel", () =>
+		{
+			SafeMedia(_media.Next);
+		});
+		Add("⏮  Vorheriger Titel", () =>
+		{
+			SafeMedia(_media.Previous);
+		});
+		menu.Items.Add(new Separator());
+		Add("Lautstärke +", () =>
+		{
+			if (!_media.ChangeSpotifyVolume(0.05f))
+			{
+				NotifyUnavailable();
+			}
+		});
+		Add("Lautstärke −", () =>
+		{
+			if (!_media.ChangeSpotifyVolume(-0.05f))
+			{
+				NotifyUnavailable();
+			}
+		});
+		Add("Stummschalten", () =>
+		{
+			if (!_media.ChangeSpotifyVolume(0f, toggleMute: true))
+			{
+				NotifyUnavailable();
+			}
+		});
+		menu.Items.Add(new Separator());
+		System.Windows.Controls.MenuItem lyricsMenu = new System.Windows.Controls.MenuItem
+		{
+			Header = $"Lyrics & Suche — {_lyricResult.Source} ({_lyricResult.Quality})",
+			Foreground = System.Windows.Media.Brushes.White
+		};
+		menu.Items.Add(lyricsMenu);
+		AddLyricsAction("Automatisch suchen", ToggleLyricsAuto, _settings.AutoLyricsSearch);
+		AddLyricsAction("Nur-Lesetext anzeigen (ohne Synchronisierung)", () =>
+		{
+			_settings.PlainLyricsReader = !_settings.PlainLyricsReader;
+			SavePlacement();
+			if (_lyricResult.Quality == "Plain")
+			{
+				ShowPlainLyrics();
+			}
+		}, _settings.PlainLyricsReader);
+		AddLyricsAction("Erneut im Internet suchen", () =>
+		{
+			ManualSearchAsync();
+		});
+		AddLyricsAction("Alternative LRCLIB-Versionen suchen", () =>
+		{
+			SearchAlternativesAsync();
+		});
+		AddLyricsAction("Eigene LRC/TXT-Datei importieren", ImportOwnLrc);
+		if (_lyricsService.Library.HasImport(_songKey))
+		{
+			AddLyricsAction("Eigenen Import entfernen", RemoveOwnLrc);
+		}
+		IReadOnlyList<LyricAlternative> readOnlyList = _lyricsService.Alternatives(_songKey);
+		if (readOnlyList.Count > 0)
+		{
+			System.Windows.Controls.MenuItem menuItem = new System.Windows.Controls.MenuItem
+			{
+				Header = $"Andere passende LRCLIB-Versionen ({readOnlyList.Count})",
+				Foreground = System.Windows.Media.Brushes.White
+			};
+			lyricsMenu.Items.Add(menuItem);
+			foreach (LyricAlternative item in readOnlyList.Take(12))
+			{
+				int id = item.Id;
+				string text = $"{item.Quality} · {item.Title} · {item.Album} · {item.Duration:F0}s";
+				if (text.Length > 95)
+				{
+					text = text.Substring(0, 95) + "…";
+				}
+				System.Windows.Controls.MenuItem menuItem2 = new System.Windows.Controls.MenuItem
+				{
+					Header = text,
+					Foreground = System.Windows.Media.Brushes.White
+				};
+				menuItem2.Click += (object _, RoutedEventArgs _) =>
+				{
+					ChooseLyricsAsync(id);
+				};
+				menuItem.Items.Add(menuItem2);
+			}
+			if (_lyricsService.Library.SelectedId(_songKey) > 0)
+			{
+				AddLyricsAction("Manuelle Auswahl zurücksetzen", () =>
+				{
+					_lyricsService.Library.RemoveSelection(_songKey);
+					ManualSearchAsync();
+				});
+			}
+		}
+		lyricsMenu.Items.Add(new Separator());
+		lyricsMenu.Items.Add(new System.Windows.Controls.MenuItem
+		{
+			Header = "Status: " + _lyricResult.Status,
+			IsEnabled = false
+		});
+		menu.Items.Add(new Separator());
+		System.Windows.Controls.MenuItem menuItem3 = new System.Windows.Controls.MenuItem
+		{
+			Header = $"Lyrics-Synchronisation (gesamt {_syncSettings.EffectiveMs(_songKey, _deviceKey):+0;-0;0} ms)",
+			Foreground = System.Windows.Media.Brushes.White
+		};
+		menu.Items.Add(menuItem3);
+		System.Windows.Controls.MenuItem newItem = new System.Windows.Controls.MenuItem
+		{
+			Header = "+ früher / − später",
+			IsEnabled = false
+		};
+		menuItem3.Items.Add(newItem);
+		System.Windows.Controls.MenuItem menuItem4 = new System.Windows.Controls.MenuItem
+		{
+			Header = $"Dieser Song ({_syncSettings.SongMs(_songKey):+0;-0;0} ms)",
+			Foreground = System.Windows.Media.Brushes.White
+		};
+		menuItem3.Items.Add(menuItem4);
+		int[] array = new int[3] { 50, 100, 500 };
+		foreach (int num2 in array)
+		{
+			int delta = num2;
+			OffsetItem(menuItem4.Items, $"+{delta} ms früher", () =>
+			{
+				_syncSettings.AdjustSong(_songKey, delta);
+			});
+			OffsetItem(menuItem4.Items, $"−{delta} ms später", () =>
+			{
+				_syncSettings.AdjustSong(_songKey, -delta);
+			});
+		}
+		OffsetItem(menuItem4.Items, "Song-Offset zurücksetzen", () =>
+		{
+			_syncSettings.ResetSong(_songKey);
+		});
+		System.Windows.Controls.MenuItem menuItem5 = new System.Windows.Controls.MenuItem
+		{
+			Header = $"Global ({_syncSettings.GlobalMs:+0;-0;0} ms)",
+			Foreground = System.Windows.Media.Brushes.White
+		};
+		menuItem3.Items.Add(menuItem5);
+		array = new int[3] { 50, 100, 500 };
+		foreach (int num3 in array)
+		{
+			int delta2 = num3;
+			OffsetItem(menuItem5.Items, $"+{delta2} ms früher", () =>
+			{
+				_syncSettings.AdjustGlobal(delta2);
+			});
+			OffsetItem(menuItem5.Items, $"−{delta2} ms später", () =>
+			{
+				_syncSettings.AdjustGlobal(-delta2);
+			});
+		}
+		OffsetItem(menuItem5.Items, "Global zurücksetzen", _syncSettings.ResetGlobal);
+		if (_deviceKey != null)
+		{
+			System.Windows.Controls.MenuItem menuItem6 = new System.Windows.Controls.MenuItem
+			{
+				Header = $"Audiogerät ({_syncSettings.DeviceMs(_deviceKey):+0;-0;0} ms)",
+				Foreground = System.Windows.Media.Brushes.White
+			};
+			menuItem3.Items.Add(menuItem6);
+			array = new int[3] { 50, 100, 500 };
+			foreach (int num4 in array)
+			{
+				int delta3 = num4;
+				OffsetItem(menuItem6.Items, $"+{delta3} ms früher", () =>
+				{
+					_syncSettings.AdjustDevice(_deviceKey, delta3);
+				});
+				OffsetItem(menuItem6.Items, $"−{delta3} ms später", () =>
+				{
+					_syncSettings.AdjustDevice(_deviceKey, -delta3);
+				});
+			}
+			OffsetItem(menuItem6.Items, "Gerät zurücksetzen", () =>
+			{
+				_syncSettings.ResetDevice(_deviceKey);
+			});
+		}
+		Add("Sync-Diagnose kopieren", () =>
+		{
+			try
+			{
+				System.Windows.Clipboard.SetText($"Clock={_media.Clock.Estimated()?.TotalSeconds:F2}s; TimestampAge={_media.Clock.SampleAgeMs:F1}ms; ClockCorrection={_media.Clock.LastErrorMs:F1}ms; LyricsOffset={_syncSettings.EffectiveMs(_songKey, _deviceKey)}ms; Line={_activeLyricIndex}; SongRecognition={_media.LastRecognitionDelayMs:F1}ms; LyricsLoad={_lastLyricsReadyMs:F1}ms; LyricsLookup={_lyricsService.LastLookupMs:F1}ms");
+			}
+			catch (Exception exception)
+			{
+				SettingsStore.Log(exception);
+			}
+		});
+		menu.Items.Add(new Separator());
+		Add("Position verschieben (nächster Linksklick)", () =>
+		{
+			_moveMode = true;
+			Cursor = System.Windows.Input.Cursors.SizeAll;
+		});
+		Add("Größe: 75 %", () =>
+		{
+			SetScale(0.75);
+		});
+		Add("Größe: 100 %", () =>
+		{
+			SetScale(1.0);
+		});
+		Add("Größe: 125 %", () =>
+		{
+			SetScale(1.25);
+		});
+		Add("Bewegungen reduzieren", () =>
+		{
+			_settings.ReducedMotion = !_settings.ReducedMotion;
+			ApplyControlSettings();
+			SavePlacement();
+		}, _settings.ReducedMotion);
+		System.Windows.Controls.MenuItem menuItem7 = new System.Windows.Controls.MenuItem
+		{
+			Header = "Animationsprofil",
+			Foreground = System.Windows.Media.Brushes.White
+		};
+		menu.Items.Add(menuItem7);
+		string[] array2 = new string[5] { "Ultra Light", "Balanced", "Smooth", "High Refresh", "Cinematic" };
+		foreach (string text2 in array2)
+		{
+			string value = text2;
+			System.Windows.Controls.MenuItem menuItem8 = new System.Windows.Controls.MenuItem
+			{
+				Header = value,
+				IsCheckable = true,
+				IsChecked = (_settings.RenderProfile == value),
+				Foreground = System.Windows.Media.Brushes.White
+			};
+			menuItem8.Click += (object _, RoutedEventArgs _) =>
+			{
+				_settings.RenderProfile = value;
+				SavePlacement();
+			};
+			menuItem7.Items.Add(menuItem8);
+		}
+		System.Windows.Controls.MenuItem menuItem9 = new System.Windows.Controls.MenuItem
+		{
+			Header = "Vinyl-Qualität",
+			Foreground = System.Windows.Media.Brushes.White
+		};
+		menu.Items.Add(menuItem9);
+		(VinylQuality, string)[] array3 = new (VinylQuality, string)[3]
+		{
+			(VinylQuality.UltraLight, "Ultra Light"),
+			(VinylQuality.Balanced, "Balanced"),
+			(VinylQuality.Cinematic, "Cinematic")
+		};
+		foreach ((VinylQuality, string) tuple in array3)
+		{
+			(VinylQuality, string) choice = tuple;
+			System.Windows.Controls.MenuItem menuItem10 = new System.Windows.Controls.MenuItem
+			{
+				Header = choice.Item2,
+				Foreground = System.Windows.Media.Brushes.White,
+				IsCheckable = true,
+				IsChecked = (Vinyl.Quality == choice.Item1)
+			};
+			menuItem10.Click += (object _, RoutedEventArgs _) =>
+			{
+				Vinyl.SetQuality(choice.Item1);
+				_settings.VinylQuality = choice.Item1.ToString();
+				SavePlacement();
+			};
+			menuItem9.Items.Add(menuItem10);
+		}
+		Add("Albumcover dreht mit", () =>
+		{
+			Vinyl.CoverRotates = !Vinyl.CoverRotates;
+			_settings.CoverRotates = Vinyl.CoverRotates;
+			Vinyl.InvalidateVisual();
+			SavePlacement();
+		}, _settings.CoverRotates);
+		Add("Mit Windows starten", ToggleAutoStart, _settings.AutoStart);
+		Add("Klickdurchlässig (Tray zur Steuerung)", ToggleClickThrough, _settings.ClickThrough);
+		menu.Items.Add(new Separator());
+		Add("Overlay ausblenden", HideOverlay);
+		Add("Charli Vision beenden", Close);
+		return menu;
+		void Add(string title, Action action, bool? check = null)
+		{
+			System.Windows.Controls.MenuItem menuItem11 = new System.Windows.Controls.MenuItem
+			{
+				Header = title,
+				Foreground = System.Windows.Media.Brushes.White
+			};
+			if (check.HasValue)
+			{
+				menuItem11.IsCheckable = true;
+				menuItem11.IsChecked = check.Value;
+			}
+			menuItem11.Click += (object _, RoutedEventArgs _) =>
+			{
+				action();
+			};
+			menu.Items.Add(menuItem11);
+		}
+		void AddLyricsAction(string title, Action run, bool? selected = null)
+		{
+			System.Windows.Controls.MenuItem menuItem11 = new System.Windows.Controls.MenuItem
+			{
+				Header = title,
+				Foreground = System.Windows.Media.Brushes.White
+			};
+			if (selected.HasValue)
+			{
+				menuItem11.IsCheckable = true;
+				menuItem11.IsChecked = selected.Value;
+			}
+			menuItem11.Click += (object _, RoutedEventArgs _) =>
+			{
+				run();
+			};
+			lyricsMenu.Items.Add(menuItem11);
+		}
+		void OffsetItem(ItemCollection entries, string label, Action action)
+		{
+			System.Windows.Controls.MenuItem menuItem11 = new System.Windows.Controls.MenuItem
+			{
+				Header = label,
+				Foreground = System.Windows.Media.Brushes.White
+			};
+			menuItem11.Click += (object _, RoutedEventArgs _) =>
+			{
+				action();
+				_activeLyricIndex = -100;
+				UpdateLyrics();
+			};
+			entries.Add(menuItem11);
+		}
+	}
+
+	internal void OpenSettings()
+	{
+		if (_closing || _hotkeys == null)
+		{
+			return;
+		}
+		if (_glassMenu != null)
+		{
+			_glassMenu.ActivateMenu();
+			return;
+		}
+		System.Drawing.Point position = System.Windows.Forms.Cursor.Position;
+		GlassMenuWindow glassMenuWindow = (_glassMenu = new GlassMenuWindow(this, _settings, _hotkeys, new System.Windows.Point(position.X, position.Y)));
+		glassMenuWindow.Closed += (object? _, EventArgs _) =>
+		{
+			_glassMenu = null;
+		};
+		glassMenuWindow.Show();
+		glassMenuWindow.Activate();
+	}
+
+	internal void OpenAdvancedSettings(string section = "Playback")
+	{
+		if (_closing)
+		{
+			return;
+		}
+		if (_settingsWindow != null)
+		{
+			if (_settingsWindow.WindowState == WindowState.Minimized)
+			{
+				_settingsWindow.WindowState = WindowState.Normal;
+			}
+			_settingsWindow.Show();
+			_settingsWindow.Activate();
+			_settingsWindow.NavigateTo(section);
+		}
+		else if (_hotkeys != null)
+		{
+			SettingsWindow settingsWindow = (_settingsWindow = new SettingsWindow(this, _settings, _hotkeys));
+			settingsWindow.Closed += (object? _, EventArgs _) =>
+			{
+				_settingsWindow = null;
+			};
+			settingsWindow.Show();
+			settingsWindow.Activate();
+			settingsWindow.NavigateTo(section);
+		}
+	}
+
+	internal void PreviewSettingsSection(string section)
+	{
+		_settingsWindow?.NavigateTo(section);
+	}
+
+	internal void CaptureGlassPreview()
+	{
+		_glassMenu?.SavePreview(Path.Combine(SettingsStore.DirectoryPath, "glass-preview.png"));
+	}
+
+	internal void CaptureSettingsPreview()
+	{
+		_settingsWindow?.SavePreview(Path.Combine(SettingsStore.DirectoryPath, "chromatic-settings-preview.png"));
+	}
+
+	internal void CaptureGlassSyncPreview()
+	{
+		_glassMenu?.CaptureSyncPreview(Path.Combine(SettingsStore.DirectoryPath, "glass-sync-preview.png"));
+	}
+
+	internal double ComputeVinylRpm()
+	{
+		double num = Math.Clamp(_settings.VinylBaseRpm, 24.0, 52.0);
+		if (!_settings.AdaptiveVinylTempoEnabled || !_tempo.EstimatedBpm.HasValue)
+		{
+			return num;
+		}
+		double num2 = MusicTempoEstimator.TargetRpm(_tempo.EstimatedBpm) - 33.333;
+		return Math.Clamp(num + num2, 24.0, 52.0);
+	}
+
+	internal void ApplyControlSettings()
+	{
+		Vinyl.TargetRotationRpm = ComputeVinylRpm();
+		Vinyl.CoverRotates = _settings.CoverRotates;
+		Vinyl.CenterTransparent = _settings.VinylCenterTransparent;
+		Vinyl.RotationEnabled = _settings.VinylRotationEnabled;
+		Vinyl.SmoothingFactor = _settings.AudioSmoothing;
+		_audio.Sensitivity = _settings.AudioSensitivity;
+		string selectedLyricsColor = LyricsTextColorMode.Normalize(_settings.LyricsTextColor);
+        _lyricMotion.ConfigureBlack(BlackInkOptions.From(_settings),_chromatic.Tokens.Palette.Accent);
+		if (_lastHighContrast != _settings.HighContrastLyrics || _lastLyricsTextColor != selectedLyricsColor)
+		{
+			_lastHighContrast = _settings.HighContrastLyrics;
+			_lastLyricsTextColor = selectedLyricsColor;
+			_forceThemeRefresh = true;
+            ApplyTheme();
+		}
+		if (Enum.TryParse<VinylQuality>(_settings.VinylQuality, ignoreCase: true, out var result))
+		{
+			Vinyl.SetQuality(result);
+		}
+		if (Math.Abs(Width - 980.0 * _settings.Scale) > 0.5)
+		{
+			Width = 980.0 * _settings.Scale;
+		}
+		if (Math.Abs(Height - 380.0 * _settings.Scale) > 0.5)
+		{
+			Height = 380.0 * _settings.Scale;
+		}
+		double num = 350.0 * _settings.VinylScale;
+		Vinyl.Width = num;
+		Vinyl.Height = num;
+		TitleRegion.Margin = new Thickness(12.0 + _settings.LyricsSpacing, 14.0, 32.0, 14.0);
+		if (_colorModeWasEnabled != _settings.AlbumColorsEnabled)
+		{
+			_colorModeWasEnabled = _settings.AlbumColorsEnabled;
+			SetChromaticTarget(_settings.AlbumColorsEnabled ? _lastAlbumPalette : AlbumPalette.Neutral);
+		}
+		bool num2 = ConfigureLyricMotion() || Math.Abs(_lastRenderedLyricsScale - _settings.LyricsScale) > 0.001 || _lastRenderedReducedMotion != _settings.ReducedMotion;
+		_lastRenderedLyricsScale = _settings.LyricsScale;
+		_lastRenderedReducedMotion = _settings.ReducedMotion;
+		if (num2 || _activeLyricIndex == -100)
+		{
+			_activeLyricIndex = -100;
+			if (_lines.Count > 0)
+			{
+				UpdateLyrics();
+			}
+		}
+	}
+
+	internal void ExecuteAction(VisionAction action)
+	{
+		if (_closing)
+		{
+			return;
+		}
+		switch (action)
+		{
+		case VisionAction.PlayPause:
+			SafeMedia(_media.Toggle);
+			break;
+		case VisionAction.Next:
+			SafeMedia(_media.Next);
+			break;
+		case VisionAction.Previous:
+			SafeMedia(_media.Previous);
+			break;
+		case VisionAction.VolumeUp:
+			if (!_media.ChangeSpotifyVolume(0.05f))
+			{
+				NotifyUnavailable();
+			}
+			break;
+		case VisionAction.VolumeDown:
+			if (!_media.ChangeSpotifyVolume(-0.05f))
+			{
+				NotifyUnavailable();
+			}
+			break;
+		case VisionAction.Mute:
+			if (!_media.ChangeSpotifyVolume(0f, toggleMute: true))
+			{
+				NotifyUnavailable();
+			}
+			break;
+		case VisionAction.LyricsEarlier:
+			AdjustLyrics("Song", 50);
+			break;
+		case VisionAction.LyricsLater:
+			AdjustLyrics("Song", -50);
+			break;
+		case VisionAction.ToggleOverlay:
+			if (IsVisible)
+			{
+				HideOverlay();
+			}
+			else
+			{
+				ShowOverlay();
+			}
+			break;
+		case VisionAction.OpenSettings:
+			OpenSettings();
+			break;
+		case VisionAction.PositionMode:
+			ShowOverlay();
+			PrepareMove();
+			break;
+		case VisionAction.CycleProfile:
+		{
+			string[] array = new string[3] { "Balanced", "Smooth", "High Refresh" };
+			int num = Array.IndexOf(array, _settings.RenderProfile);
+			_settings.RenderProfile = array[(num + 1) % array.Length];
+			SavePlacement();
+			break;
+		}
+		}
+	}
+
+	internal string GetLiveDiagnostics()
+	{
+		FramePacingSample sample = _framePacing.GetSample();
+		using Process process = Process.GetCurrentProcess();
+		string value = ((sample.Samples >= 20) ? $"WPF-Update-Intervall: Ø {sample.MeanMs:F1} ms | P95 {sample.P95Ms:F1} ms | P99 {sample.P99Ms:F1} ms ({sample.Samples} Samples, geschätzte Budgetausfälle {sample.EstimatedMisses})" : "WPF-Framezeiten: nicht messbar – Overlay verdeckt, pausiert oder zu wenige Samples");
+		return $"Spotify: {(((object)_lastTrack == null) ? "keine Sitzung" : (_playing ? "Wiedergabe" : "Pause"))}\nPlayback-Clock: {(_media.Clock.Valid ? "gültig" : "nicht verfügbar")}, Abweichung {_media.Clock.LastErrorMs:F1} ms\nLyrics: {_lyricResult.Quality} · {_lyricResult.Source} · {_lines.Count} Zeilen\nAudio-Loopback: {(_audio.Available ? "aktiv" : "inaktiv")} · RMS {_audio.LastRms:F5}\nVinyl-Renderaufruf: {Vinyl.LastRenderMs:F3} ms · {Vinyl.Quality}\n{value}\nRAM: {(double)process.WorkingSet64 / 1048576.0:F1} MB · Monitore: {Screen.AllScreens.Length}\nWPF-Zeiten sind keine GPU-Present-Zeitstempel.";
+	}
+
+	internal int SyncOffset(string scope)
+	{
+		if (!(scope == "Global"))
+		{
+			if (scope == "Gerät")
+			{
+				return _syncSettings.DeviceMs(_deviceKey);
+			}
+			return _syncSettings.SongMs(_songKey);
+		}
+		return _syncSettings.GlobalMs;
+	}
+
+	internal void AdjustLyrics(string scope, int milliseconds)
+	{
+		if (!(scope == "Global"))
+		{
+			if (scope == "Gerät")
+			{
+				_syncSettings.AdjustDevice(_deviceKey, milliseconds);
+			}
+			else
+			{
+				_syncSettings.AdjustSong(_songKey, milliseconds);
+			}
+		}
+		else
+		{
+			_syncSettings.AdjustGlobal(milliseconds);
+		}
+		_activeLyricIndex = -100;
+		UpdateLyrics();
+	}
+
+	internal void ResetLyrics(string scope)
+	{
+		if (!(scope == "Global"))
+		{
+			if (scope == "Gerät")
+			{
+				_syncSettings.ResetDevice(_deviceKey);
+			}
+			else
+			{
+				_syncSettings.ResetSong(_songKey);
+			}
+		}
+		else
+		{
+			_syncSettings.ResetGlobal();
+		}
+		_activeLyricIndex = -100;
+		UpdateLyrics();
+	}
+
+	internal void SetLyricsAuto(bool enabled)
+	{
+		if (_settings.AutoLyricsSearch != enabled)
+		{
+			ToggleLyricsAuto();
+		}
+	}
+
+	internal void SetPlainReader(bool enabled)
+	{
+		_settings.PlainLyricsReader = enabled;
+		SettingsStore.Save(_settings);
+		if (_lyricResult.Quality == "Plain")
+		{
+			if (enabled)
+			{
+				ShowPlainLyrics();
+			}
+			else
+			{
+				ClearLyrics();
+			}
+		}
+	}
+
+	internal void RescanLyrics()
+	{
+		ManualSearchAsync();
+	}
+
+	internal void SearchLyricVersions()
+	{
+		SearchAlternativesAsync();
+	}
+
+	internal void ImportLyrics()
+	{
+		ImportOwnLrc();
+	}
+
+	internal void SetClickThrough(bool enabled)
+	{
+		if (_settings.ClickThrough != enabled)
+		{
+			ToggleClickThrough();
+		}
+	}
+
+	internal void SetAutoStart(bool enabled)
+	{
+		if (_settings.AutoStart != enabled)
+		{
+			ToggleAutoStart();
+		}
+	}
+
+	internal void PrepareMove()
+	{
+		if (!_settings.PositionLocked)
+		{
+			_moveMode = true;
+			Cursor = System.Windows.Input.Cursors.SizeAll;
+		}
+	}
+
+	internal void MoveToMonitor(int index)
+	{
+		Screen[] allScreens = Screen.AllScreens;
+		if (index >= 0 && index < allScreens.Length)
+		{
+			Rectangle workingArea = allScreens[index].WorkingArea;
+			Left = (double)workingArea.Left + ((double)workingArea.Width - Width) / 2.0;
+			Top = (double)workingArea.Top + ((double)workingArea.Height - Height) / 2.0;
+			SavePlacement();
+			_desktop.QueuePlacement();
+		}
+	}
+
+	internal void ShowOverlayFromSettings()
+	{
+		ShowOverlay();
+	}
+
+	internal void HideOverlayFromSettings()
+	{
+		HideOverlay();
+	}
+
+	internal void ExitFromSettings()
+	{
+		Close();
+	}
+
+	internal void CopySyncDiagnostics()
+	{
+		try
+		{
+			System.Windows.Clipboard.SetText($"Clock={_media.Clock.Estimated()?.TotalSeconds:F2}s; TimestampAge={_media.Clock.SampleAgeMs:F1}ms; ClockCorrection={_media.Clock.LastErrorMs:F1}ms; LyricsOffset={_syncSettings.EffectiveMs(_songKey, _deviceKey)}ms; Line={_activeLyricIndex}; LyricsProvider={_lyricResult.Source}; LyricsQuality={_lyricResult.Quality}; Lookup={_lyricsService.LastLookupMs:F1}ms");
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+		}
+	}
+
+	private static async Task SafeMedia(Func<Task> command)
+	{
+		try
+		{
+			await command();
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+		}
+	}
+
+	private void SetScale(double factor)
+	{
+		_settings.Scale = factor;
+		Width = 980.0 * factor;
+		Height = 380.0 * factor;
+		SavePlacement();
+	}
+
+	private void ShowOverlay()
+	{
+		if (WindowState == WindowState.Minimized)
+		{
+			WindowState = WindowState.Normal;
+		}
+		Show();
+		_settings.ClickThrough = false;
+		UpdateWindowStyles();
+		if (_playing && !_audio.Running)
+		{
+			_audio.Start();
+		}
+		StartFrameUpdates();
+		_desktop.QueuePlacement();
+	}
+
+	private void HideOverlay()
+	{
+		_audio.Stop();
+		StopFrameUpdates();
+		Hide();
+	}
+
+	private void ToggleAutoStart()
+	{
+		try
+		{
+			using RegistryKey registryKey = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+			if (!_settings.AutoStart)
+			{
+				string processPath = Environment.ProcessPath;
+				if (string.IsNullOrWhiteSpace(processPath) || !processPath.EndsWith("CharliVision.exe", StringComparison.OrdinalIgnoreCase))
+				{
+					return;
+				}
+				registryKey?.SetValue("CharliVision", '"' + processPath + '"');
+			}
+			else
+			{
+				registryKey?.DeleteValue("CharliVision", throwOnMissingValue: false);
+			}
+			_settings.AutoStart = !_settings.AutoStart;
+			SavePlacement();
+		}
+		catch (Exception exception)
+		{
+			SettingsStore.Log(exception);
+		}
+	}
+
+	private void ToggleClickThrough()
+	{
+		_settings.ClickThrough = !_settings.ClickThrough;
+		UpdateWindowStyles();
+		SavePlacement();
+	}
+
+	private void UpdateWindowStyles()
+	{
+		nint handle = new WindowInteropHelper(this).Handle;
+		if (handle != IntPtr.Zero)
+		{
+			int windowLong = GetWindowLong(handle, -20);
+			windowLong |= 0x8080080;
+			windowLong = ((!_settings.ClickThrough) ? (windowLong & -33) : (windowLong | 0x20));
+			SetWindowLong(handle, -20, windowLong);
+		}
+	}
+
+	[DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+	private static extern int GetWindowLong(nint hwnd, int index);
+
+	[DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+	private static extern int SetWindowLong(nint hwnd, int index, int value);
+
+	private void SavePlacement()
+	{
+		if (!_closing)
+		{
+			_settings.Left = Left;
+			_settings.Top = Top;
+			SettingsStore.Save(_settings);
+		}
+	}
+
+	private void OnClosing(object? sender, CancelEventArgs e)
+	{
+		_closing = true;
+		_settings.Left = Left;
+		_settings.Top = Top;
+		SettingsStore.Save(_settings);
+		_glassMenu?.Close();
+		_settingsWindow?.Close();
+		_hotkeys?.Dispose();
+		_mediaTimer.Stop();
+		StopFrameUpdates();
+		_audio.Dispose();
+		_media.Dispose();
+		_desktop.Dispose();
+		_lyricsCancellation?.Cancel();
+		_lyricsCancellation?.Dispose();
+		_lyricsService.Dispose();
+		_tray.Visible = false;
+		_tray.Dispose();
+	}
+
+	[DebuggerNonUserCode]
+	[GeneratedCode("PresentationBuildTasks", "10.0.12.0")]
+	internal Delegate _DecompiledDelegate(Type delegateType, string handler)
+	{
+		return Delegate.CreateDelegate(delegateType, this, handler);
+	}
+}

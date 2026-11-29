@@ -1,0 +1,658 @@
+using System;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace CharliVision;
+
+public sealed class VinylVisual : FrameworkElement
+{
+	private const int Bars = 92;
+
+	private const int PaletteSteps = 24;
+
+	private const double RecordRadius = 139.0;
+
+	private const double SpectrumRadius = 151.5;
+
+	private const double SpectrumMaximumGlowRadius = 4.65;
+
+	private readonly float[] _display = new float[92];
+
+	private readonly double[] _cos = new double[92];
+
+	private readonly double[] _sin = new double[92];
+
+	private readonly Pen[] _corePens = new Pen[16];
+
+	private readonly Pen[] _glowPens = new Pen[16];
+
+	private readonly Pen _centerNeedle = PenFor(Color.FromArgb(112, 220, 224, 228), 0.55);
+
+	private static readonly Geometry _discCutout = MakeDiscCutout();
+
+	private static readonly Brush _darkSpindle = Solid(Color.FromRgb(17, 19, 23));
+
+	private float[]? _audio;
+
+	private double _angle;
+
+	private double _speed;
+
+	private double _coverFade = 1.0;
+
+	private double _paletteFade = 1.0;
+
+	private double _bassEnergy;
+
+	private bool _playing;
+
+	private BitmapSource? _cover;
+
+	private BitmapSource? _previousCover;
+
+	private BitmapSource? _coverTexture;
+
+	private BitmapSource? _previousCoverTexture;
+
+	private const int CoverTexturePixels = 512;
+
+	private AlbumPalette _from = AlbumPalette.Default;
+
+	private AlbumPalette _target = AlbumPalette.Default;
+
+	private AlbumPalette _current = AlbumPalette.Default;
+
+	private int _lastPaletteStep = -1;
+
+	private DrawingGroup _grooves = new DrawingGroup();
+
+	private BitmapSource? _grooveTexture;
+
+	private Brush _body = Brushes.Black;
+
+	private Brush _reflection = Brushes.Transparent;
+
+	private Brush _ambientHalo = Brushes.Transparent;
+
+	private Brush _coverFallback = Brushes.Black;
+
+	private Brush _coverVignette = Brushes.Transparent;
+
+	private Brush _arcLight = Brushes.Transparent;
+
+	private Pen _outerEdge = PenFor(Colors.Gray, 1.0);
+
+	private Pen _labelEdge = PenFor(Colors.Gray, 1.0);
+
+	private Pen _labelShadow = PenFor(Colors.Black, 2.0);
+
+	private Pen _innerSheen = PenFor(Colors.Gray, 1.0);
+
+	private Pen _spectrumGuide = PenFor(Colors.Transparent, 1.0);
+
+	private readonly Geometry _coverClip = new EllipseGeometry(new Point(0.0, 0.0), 63.1, 63.1);
+
+	private readonly RotateTransform _rotateRecord = new RotateTransform();
+
+	private readonly RotateTransform _rotateCover = new RotateTransform();
+
+	private readonly TranslateTransform _centerShift = new TranslateTransform();
+
+	private readonly ScaleTransform _drawingScale = new ScaleTransform();
+
+	private readonly Geometry _arc1 = MakeArc(75.0, 136.0, -65.0, -5.0);
+
+	private readonly Geometry _arc2 = MakeArc(84.0, 135.0, 118.0, 166.0);
+
+	private VinylQuality _quality = VinylQuality.Balanced;
+
+	private bool _centerTransparent = true;
+
+	internal static double SpectrumTipWithGlow => SpectrumTipRadius(1.0) + 4.65;
+
+	public bool CachedCoverFrozen
+	{
+		get
+		{
+			if (_coverTexture != null)
+			{
+				return _coverTexture.IsFrozen;
+			}
+			return true;
+		}
+	}
+
+	public int CachedCoverPixelWidth => _coverTexture?.PixelWidth ?? 0;
+
+	public AlbumPalette CurrentPalette => _current;
+
+	public VinylQuality Quality => _quality;
+
+	public bool CoverRotates { get; set; } = true;
+
+	public bool CenterTransparent
+	{
+		get
+		{
+			return _centerTransparent;
+		}
+		set
+		{
+			if (_centerTransparent != value)
+			{
+				_centerTransparent = value;
+				InvalidateVisual();
+			}
+		}
+	}
+
+	public bool RotationEnabled { get; set; } = true;
+
+	public double TargetRotationRpm { get; set; } = 33.333;
+
+	public double SmoothingFactor { get; set; } = 1.0;
+
+	public bool CachedMaterialFrozen
+	{
+		get
+		{
+			if (_grooves.IsFrozen)
+			{
+				return _grooveTexture?.IsFrozen ?? false;
+			}
+			return false;
+		}
+	}
+
+	public double RotationDegrees => _angle;
+
+	public double RotationSpeed => _speed;
+
+	public double LastRenderMs { get; private set; }
+
+	public int GrooveCount { get; private set; }
+
+	internal static double SpectrumTipRadius(double normalized)
+	{
+		return 154.9 + 14.45 * Math.Pow(Math.Clamp(normalized, 0.0, 1.0), 0.83);
+	}
+
+	internal static (double X, double Y) SpectrumPoint(int bar, double normalized)
+	{
+		double num = Math.PI * 2.0 * (double)bar / 92.0 - Math.PI / 2.0;
+		double num2 = SpectrumTipRadius(normalized);
+		return (X: num2 * Math.Cos(num), Y: num2 * Math.Sin(num));
+	}
+
+	public float SpectrumValue(int index)
+	{
+		if (index < 0 || index >= 92)
+		{
+			return 0f;
+		}
+		return _display[index];
+	}
+
+	public VinylVisual()
+	{
+		for (int i = 0; i < 92; i++)
+		{
+			double num = Math.PI * 2.0 * (double)i / 92.0 - Math.PI / 2.0;
+			_cos[i] = Math.Cos(num);
+			_sin[i] = Math.Sin(num);
+		}
+		RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+		RenderOptions.SetEdgeMode(this, EdgeMode.Unspecified);
+		BuildGrooves();
+		UpdateResources(_current);
+		Cursor = Cursors.Hand;
+		IsHitTestVisible = true;
+	}
+
+	private static SolidColorBrush Solid(Color color)
+	{
+		SolidColorBrush solidColorBrush = new SolidColorBrush(color);
+		solidColorBrush.Freeze();
+		return solidColorBrush;
+	}
+
+	private static Pen PenFor(Color color, double width)
+	{
+		Pen pen = new Pen(Solid(color), width);
+		pen.StartLineCap = PenLineCap.Round;
+		pen.EndLineCap = PenLineCap.Round;
+		pen.LineJoin = PenLineJoin.Round;
+		pen.Freeze();
+		return pen;
+	}
+
+	private static Brush Radial(params GradientStop[] stops)
+	{
+		RadialGradientBrush radialGradientBrush = new RadialGradientBrush(new GradientStopCollection(stops));
+		radialGradientBrush.Center = new Point(0.5, 0.5);
+		radialGradientBrush.GradientOrigin = new Point(0.38, 0.31);
+		radialGradientBrush.RadiusX = 0.65;
+		radialGradientBrush.RadiusY = 0.68;
+		radialGradientBrush.Freeze();
+		return radialGradientBrush;
+	}
+
+	private static Geometry MakeArc(double inner, double outer, double a0, double a1)
+	{
+		StreamGeometry streamGeometry = new StreamGeometry();
+		using (StreamGeometryContext streamGeometryContext = streamGeometry.Open())
+		{
+			streamGeometryContext.BeginFigure(P(outer, a0), isFilled: true, isClosed: true);
+			streamGeometryContext.ArcTo(P(outer, a1), new Size(outer, outer), 0.0, Math.Abs(a1 - a0) > 180.0, SweepDirection.Clockwise, isStroked: true, isSmoothJoin: false);
+			streamGeometryContext.LineTo(P(inner, a1), isStroked: true, isSmoothJoin: false);
+			streamGeometryContext.ArcTo(P(inner, a0), new Size(inner, inner), 0.0, Math.Abs(a1 - a0) > 180.0, SweepDirection.Counterclockwise, isStroked: true, isSmoothJoin: false);
+		}
+		streamGeometry.Freeze();
+		return streamGeometry;
+		static Point P(double radius, double degrees)
+		{
+			double num = degrees * Math.PI / 180.0;
+			return new Point(radius * Math.Cos(num), radius * Math.Sin(num));
+		}
+	}
+
+	private static Geometry MakeDiscCutout()
+	{
+		CombinedGeometry combinedGeometry = new CombinedGeometry(GeometryCombineMode.Exclude, new EllipseGeometry(new Point(0.0, 0.0), 139.5, 139.5), new EllipseGeometry(new Point(0.0, 0.0), 4.0, 4.0));
+		combinedGeometry.Freeze();
+		return combinedGeometry;
+	}
+
+	private static double Hash01(int i)
+	{
+		int num = i * 747796405 + -1403630843;
+		int num2 = (num ^ (num >>> 16)) * -2048144777;
+		return (double)(uint)((num2 ^ (num2 >>> 13)) & 0xFFFF) / 65535.0;
+	}
+
+	private void BuildGrooves()
+	{
+		DrawingGroup drawingGroup = new DrawingGroup();
+		int grooveCount = 0;
+		using (DrawingContext drawingContext = drawingGroup.Open())
+		{
+			double num = 67.1;
+			while (num < 137.2)
+			{
+				int num2 = grooveCount++;
+				double num3 = Hash01(num2 + 7);
+				double num4 = ((_quality == VinylQuality.UltraLight) ? 2.1 : 0.83) + ((_quality == VinylQuality.UltraLight) ? 0.33 : 0.41) * num3;
+				num += num4;
+				if (num > 137.6)
+				{
+					break;
+				}
+				if (num2 % 17 == 9)
+				{
+					continue;
+				}
+				int num5;
+				int num6;
+				if (num2 % 21 != 5)
+				{
+					num5 = ((num2 % 29 == 14) ? 1 : 0);
+					if (num5 == 0)
+					{
+						num6 = 10 + (int)(num3 * 18.0);
+						goto IL_00c0;
+					}
+				}
+				else
+				{
+					num5 = 1;
+				}
+				num6 = 28;
+				goto IL_00c0;
+				IL_00c0:
+				byte a = (byte)num6;
+				double width = ((num5 != 0) ? 0.65 : (0.25 + 0.24 * Hash01(num2 + 167)));
+				Color color = Color.FromArgb(a, (byte)(120.0 + 25.0 * num3), (byte)(127.0 + 19.0 * num3), (byte)(136.0 + 19.0 * num3));
+				drawingContext.DrawEllipse(null, PenFor(color, width), new Point(0.0, 0.0), num, num);
+				if (_quality == VinylQuality.Cinematic && num2 % 12 == 2)
+				{
+					Geometry geometry = MakeArc(num - 0.03, num + 0.03, 12.0 + 65.0 * Hash01(num2 + 77), 46.0 + 65.0 * Hash01(num2 + 77));
+					drawingContext.DrawGeometry(Solid(Color.FromArgb(19, 211, 221, 239)), null, geometry);
+				}
+			}
+		}
+		drawingGroup.Freeze();
+		_grooves = drawingGroup;
+		GrooveCount = grooveCount;
+		int num7 = _quality switch
+		{
+			VinylQuality.UltraLight => 448, 
+			VinylQuality.Cinematic => 768, 
+			_ => 640, 
+		};
+		DrawingVisual drawingVisual = new DrawingVisual();
+		using (DrawingContext drawingContext2 = drawingVisual.RenderOpen())
+		{
+			drawingContext2.PushTransform(new TranslateTransform((double)num7 / 2.0, (double)num7 / 2.0));
+			double num8 = (double)num7 / 278.0;
+			drawingContext2.PushTransform(new ScaleTransform(num8, num8));
+			drawingContext2.DrawDrawing(drawingGroup);
+			drawingContext2.Pop();
+			drawingContext2.Pop();
+		}
+		RenderTargetBitmap renderTargetBitmap = new RenderTargetBitmap(num7, num7, 96.0, 96.0, PixelFormats.Pbgra32);
+		renderTargetBitmap.Render(drawingVisual);
+		renderTargetBitmap.Freeze();
+		_grooveTexture = renderTargetBitmap;
+	}
+
+	public void SetQuality(VinylQuality quality)
+	{
+		if (_quality != quality)
+		{
+			_quality = quality;
+			BuildGrooves();
+			InvalidateVisual();
+		}
+	}
+
+	public void SetPalette(AlbumPalette palette)
+	{
+		if (!_target.Equals(palette))
+		{
+			_from = _current;
+			_target = palette;
+			_paletteFade = 0.0;
+			_lastPaletteStep = -1;
+			InvalidateVisual();
+		}
+	}
+
+	public void SetPaletteImmediate(AlbumPalette palette)
+	{
+		if (!_current.Equals(palette))
+		{
+			_from = palette;
+			_target = palette;
+			_current = palette;
+			_paletteFade = 1.0;
+			_lastPaletteStep = 24;
+			UpdateResources(palette);
+			InvalidateVisual();
+		}
+	}
+
+	private static BitmapSource? RasterizeCover(BitmapSource? art)
+	{
+		if (art == null)
+		{
+			return null;
+		}
+		DrawingVisual drawingVisual = new DrawingVisual();
+		using (DrawingContext drawingContext = drawingVisual.RenderOpen())
+		{
+			drawingContext.PushClip(new EllipseGeometry(new Point(256.0, 256.0), 255.5, 255.5));
+			double num = (double)art.PixelWidth / (double)Math.Max(1, art.PixelHeight);
+			double num2 = ((num >= 1.0) ? (512.0 * num) : 512.0);
+			double num3 = ((num >= 1.0) ? 512.0 : (512.0 / num));
+			drawingContext.DrawImage(art, new Rect((512.0 - num2) / 2.0, (512.0 - num3) / 2.0, num2, num3));
+			drawingContext.Pop();
+		}
+		RenderTargetBitmap renderTargetBitmap = new RenderTargetBitmap(512, 512, 96.0, 96.0, PixelFormats.Pbgra32);
+		renderTargetBitmap.Render(drawingVisual);
+		renderTargetBitmap.Freeze();
+		return renderTargetBitmap;
+	}
+
+	public void SetTrack(bool playing, BitmapSource? cover, bool changed)
+	{
+		_playing = playing;
+		if (changed)
+		{
+			_previousCover = _cover;
+			_previousCoverTexture = _coverTexture;
+			_cover = cover;
+			_coverTexture = RasterizeCover(cover);
+			_coverFade = 0.0;
+		}
+		InvalidateVisual();
+	}
+
+	public void Tick(double dt, float[]? levels)
+	{
+		dt = (double.IsFinite(dt) ? Math.Max(0.0, dt) : 0.0);
+		double num = (double.IsFinite(TargetRotationRpm) ? Math.Clamp(TargetRotationRpm, 24.0, 52.0) : 33.333);
+		double num2 = ((_playing && RotationEnabled) ? (num * 6.0) : 0.0);
+		double num3;
+		if (_playing)
+		{
+			num3 = ((Math.Abs(num - 33.333) > 0.05) ? 2.6 : 0.36);
+		}
+		else
+		{
+			num3 = 0.48;
+		}
+		double speed = _speed;
+		double num4 = Math.Exp((0.0 - dt) / num3);
+		_speed = num2 + (speed - num2) * num4;
+		double num5 = num2 * dt + (speed - num2) * num3 * (1.0 - num4);
+		_angle = (_angle + num5) % 360.0;
+		if (_speed < 0.0001)
+		{
+			_speed = 0.0;
+		}
+		_coverFade = Math.Min(1.0, _coverFade + dt / 0.44);
+		_paletteFade = Math.Min(1.0, _paletteFade + dt / 0.75);
+		int num6 = (int)Math.Round(_paletteFade * 24.0);
+		_current = AlbumPalette.Lerp(_from, _target, _paletteFade);
+		if (num6 != _lastPaletteStep)
+		{
+			_lastPaletteStep = num6;
+			UpdateResources(AlbumPalette.Lerp(_from, _target, (double)num6 / 24.0));
+		}
+		if (levels != null && levels.Length == 92)
+		{
+			_audio = levels;
+		}
+		for (int i = 0; i < 92; i++)
+		{
+			double num7 = 0.0;
+			if (_playing && _audio != null)
+			{
+				float num8 = _audio[i];
+				num7 = (float.IsFinite(num8) ? Math.Clamp(num8, 0f, 1f) : 0f);
+				if (num7 < 0.005)
+				{
+					num7 = 0.0;
+				}
+			}
+			double num9 = _display[i];
+			double num10 = ((num7 > num9) ? 0.036 : 0.165) * Math.Clamp(SmoothingFactor, 0.5, 2.5);
+			_display[i] = (float)(num9 + (num7 - num9) * (1.0 - Math.Exp((0.0 - dt) / num10)));
+			if ((double)_display[i] < 0.0003)
+			{
+				_display[i] = 0f;
+			}
+		}
+		double num11 = 0.0;
+		for (int j = 0; j < 12; j++)
+		{
+			num11 += (double)_display[j];
+		}
+		num11 = (_playing ? Math.Clamp(num11 / 12.0, 0.0, 1.0) : 0.0);
+		_bassEnergy += (num11 - _bassEnergy) * (1.0 - Math.Exp((0.0 - dt) / ((_bassEnergy < num11) ? 0.08 : 0.19)));
+		if (_coverFade >= 1.0)
+		{
+			_previousCover = null;
+			_previousCoverTexture = null;
+		}
+		if (_playing || _speed > 0.025 || _coverFade < 1.0 || _paletteFade < 1.0 || _bassEnergy > 0.004 || AnySpectrum())
+		{
+			InvalidateVisual();
+		}
+	}
+
+	private bool AnySpectrum()
+	{
+		for (int i = 0; i < 92; i += 4)
+		{
+			if ((double)_display[i] > 0.003)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void UpdateResources(AlbumPalette p)
+	{
+		Color accent = p.Accent;
+		for (int i = 0; i < 16; i++)
+		{
+			double num = (double)i / 15.0;
+			Color color = AlbumPalette.Mix(accent, p.Highlight, 0.16 + 0.43 * num);
+			_corePens[i] = PenFor(Color.FromArgb((byte)(215.0 + 39.0 * num), color.R, color.G, color.B), 3.1 + 0.65 * num);
+			_glowPens[i] = PenFor(Color.FromArgb((byte)(13.0 + 30.0 * num), accent.R, accent.G, accent.B), 7.8 + 1.5 * num);
+		}
+		Color color2 = AlbumPalette.Mix(Color.FromRgb(14, 15, 20), accent, 0.09);
+		_body = Radial(new GradientStop(Color.FromRgb(50, 51, 59), 0.0), new GradientStop(Color.FromRgb(26, 27, 35), 0.31), new GradientStop(Color.FromRgb(14, 15, 22), 0.65), new GradientStop(color2, 0.88), new GradientStop(Color.FromRgb(7, 8, 12), 1.0));
+		_reflection = new LinearGradientBrush(new GradientStopCollection
+		{
+			new GradientStop(Colors.Transparent, 0.0),
+			new GradientStop(Color.FromArgb(32, p.Highlight.R, p.Highlight.G, p.Highlight.B), 0.21),
+			new GradientStop(Colors.Transparent, 0.42),
+			new GradientStop(Color.FromArgb(25, 173, 190, 220), 0.59),
+			new GradientStop(Colors.Transparent, 0.77),
+			new GradientStop(Color.FromArgb(18, 240, 245, byte.MaxValue), 1.0)
+		}, new Point(0.08, 0.07), new Point(0.92, 0.9));
+		_reflection.Freeze();
+		_ambientHalo = Radial(new GradientStop(Color.FromArgb(0, accent.R, accent.G, accent.B), 0.0), new GradientStop(Color.FromArgb(0, accent.R, accent.G, accent.B), 0.78), new GradientStop(Color.FromArgb(19, accent.R, accent.G, accent.B), 0.96), new GradientStop(Color.FromArgb(0, accent.R, accent.G, accent.B), 1.0));
+		_outerEdge = PenFor(Color.FromArgb(113, accent.R, accent.G, accent.B), 0.85);
+		_innerSheen = PenFor(Color.FromArgb(58, p.Highlight.R, p.Highlight.G, p.Highlight.B), 0.7);
+		_spectrumGuide = PenFor(Color.FromArgb(67, accent.R, accent.G, accent.B), 0.92);
+		_labelShadow = PenFor(Color.FromArgb(155, 0, 0, 4), 5.3);
+		_labelEdge = PenFor(Color.FromArgb(131, p.Highlight.R, p.Highlight.G, p.Highlight.B), 0.9);
+		_arcLight = new LinearGradientBrush(new GradientStopCollection
+		{
+			new GradientStop(Colors.Transparent, 0.0),
+			new GradientStop(Color.FromArgb(14, p.Highlight.R, p.Highlight.G, p.Highlight.B), 0.44),
+			new GradientStop(Color.FromArgb(24, p.Highlight.R, p.Highlight.G, p.Highlight.B), 0.51),
+			new GradientStop(Colors.Transparent, 1.0)
+		}, new Point(0.0, 0.0), new Point(1.0, 1.0));
+		_arcLight.Freeze();
+		_coverVignette = Radial(new GradientStop(Colors.Transparent, 0.0), new GradientStop(Colors.Transparent, 0.74), new GradientStop(Color.FromArgb(35, 1, 1, 5), 0.91), new GradientStop(Color.FromArgb(87, 1, 1, 4), 1.0));
+		_coverFallback = Radial(new GradientStop(AlbumPalette.Mix(accent, Colors.Black, 0.7), 0.0), new GradientStop(AlbumPalette.Mix(accent, Colors.Black, 0.91), 1.0));
+	}
+
+	protected override void OnRender(DrawingContext dc)
+	{
+		long timestamp = Stopwatch.GetTimestamp();
+		base.OnRender(dc);
+		double num = Math.Min(ActualWidth, ActualHeight) / 350.0;
+		if (num <= 0.0)
+		{
+			return;
+		}
+		Point point = new Point(ActualWidth * 0.5, ActualHeight * 0.5);
+		_centerShift.X = point.X;
+		_centerShift.Y = point.Y;
+		_drawingScale.ScaleX = num;
+		_drawingScale.ScaleY = num;
+		dc.PushTransform(_centerShift);
+		dc.PushTransform(_drawingScale);
+		DrawSpectrum(dc);
+		double num2 = 142.0 + 1.6 * _bassEnergy;
+		dc.DrawEllipse(_ambientHalo, null, new Point(0.0, 0.0), num2, num2);
+		if (CenterTransparent)
+		{
+			dc.PushClip(_discCutout);
+		}
+		dc.DrawEllipse(_body, _outerEdge, new Point(0.0, 0.0), 139.0, 139.0);
+		_rotateRecord.Angle = _angle;
+		dc.PushTransform(_rotateRecord);
+		if (_grooveTexture != null)
+		{
+			dc.DrawImage(_grooveTexture, new Rect(-139.0, -139.0, 278.0, 278.0));
+		}
+		else
+		{
+			dc.DrawDrawing(_grooves);
+		}
+		dc.Pop();
+		if (_quality != VinylQuality.UltraLight)
+		{
+			dc.DrawEllipse(_reflection, null, new Point(0.0, 0.0), 138.0, 138.0);
+			dc.DrawGeometry(_arcLight, null, _arc1);
+			if (_quality == VinylQuality.Cinematic)
+			{
+				dc.DrawGeometry(_arcLight, null, _arc2);
+			}
+		}
+		dc.DrawEllipse(null, _innerSheen, new Point(0.0, 0.0), 67.9, 67.9);
+		dc.DrawEllipse(null, _labelShadow, new Point(0.0, 0.0), 64.7, 64.7);
+		if (CoverRotates)
+		{
+			_rotateCover.Angle = _angle;
+			dc.PushTransform(_rotateCover);
+		}
+		DrawCover(dc, _previousCoverTexture, 1.0 - _coverFade);
+		DrawCover(dc, _coverTexture, _coverFade);
+		if (CoverRotates)
+		{
+			dc.Pop();
+		}
+		dc.DrawEllipse(_coverVignette, _labelEdge, new Point(0.0, 0.0), 63.3, 63.3);
+		dc.DrawEllipse(null, _centerNeedle, new Point(0.0, 0.0), 4.5, 4.5);
+		if (CenterTransparent)
+		{
+			dc.Pop();
+		}
+		else
+		{
+			dc.DrawEllipse(_darkSpindle, _centerNeedle, new Point(0.0, 0.0), 3.9, 3.9);
+		}
+		dc.Pop();
+		dc.Pop();
+		LastRenderMs = (double)(Stopwatch.GetTimestamp() - timestamp) * 1000.0 / (double)Stopwatch.Frequency;
+	}
+
+	private void DrawSpectrum(DrawingContext dc)
+	{
+		dc.DrawEllipse(null, _spectrumGuide, new Point(0.0, 0.0), 150.7, 150.7);
+		for (int i = 0; i < 92; i++)
+		{
+			int num = (i + 92 - 1) % 92;
+			int num2 = (i + 1) % 92;
+			double num3 = Math.Clamp(0.64 * (double)_display[i] + 0.18 * (double)(_display[num] + _display[num2]), 0.0, 1.0);
+			int num4 = Math.Clamp((int)Math.Round(num3 * 15.0), 0, 15);
+			double num5 = 152.7;
+			double num6 = SpectrumTipRadius(num3);
+			Point point = new Point(num5 * _cos[i], num5 * _sin[i]);
+			Point point2 = new Point(num6 * _cos[i], num6 * _sin[i]);
+			if (num3 > 0.065 && _quality != VinylQuality.UltraLight)
+			{
+				dc.DrawLine(_glowPens[num4], point, point2);
+			}
+			dc.DrawLine(_corePens[num4], point, point2);
+		}
+	}
+
+	private void DrawCover(DrawingContext dc, BitmapSource? texture, double opacity)
+	{
+		if (!(opacity <= 0.0001))
+		{
+			dc.PushOpacity(opacity);
+			if (texture == null)
+			{
+				dc.DrawEllipse(_coverFallback, null, new Point(0.0, 0.0), 63.1, 63.1);
+			}
+			else
+			{
+				dc.DrawImage(texture, new Rect(-63.1, -63.1, 126.2, 126.2));
+			}
+			dc.Pop();
+		}
+	}
+}

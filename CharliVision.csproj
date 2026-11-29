@@ -1,27 +1,42 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>disable</ImplicitUsings>
-    <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>CharliVision</AssemblyName>
-    <Version>1.7.3</Version>
-    <AssemblyVersion>1.7.3.0</AssemblyVersion>
-    <FileVersion>1.7.3.0</FileVersion>
-    <ApplicationIcon>CharliVision.ico</ApplicationIcon>
-    <StartupObject>CharliVision.Program</StartupObject>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>True</UseWPF>
+    <UseWindowsForms>True</UseWindowsForms>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Version>1.7.12</Version>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <PropertyGroup>
+    <LangVersion>14.0</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <CheckForOverflowUnderflow>False</CheckForOverflowUnderflow>
+  </PropertyGroup>
+  <PropertyGroup>
+    <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Installed Python runtime is optional and must never be compiled or bundled into WPF. -->
-    <Compile Remove="LocalAlignment\**\*.cs" />
-    <Page Remove="LocalAlignment\**\*" />
-    <None Remove="LocalAlignment\**\*" />
-    <EmbeddedResource Remove="LocalAlignment\**\*" />
-    <Resource Include="CharliVision.ico" />
+    <Page Remove="CharliVision\GlassMenuWindow.xaml" />
+    <Page Remove="CharliVision\MainWindow.xaml" />
+    <Page Remove="CharliVision\SettingsWindow.xaml" />
+    <Page Include="CharliVision\GlassMenuWindow.xaml" Generator="MSBuild:Compile" SubType="Designer" LogicalName="glassmenuwindow.xaml" />
+    <Page Include="CharliVision\MainWindow.xaml" Generator="MSBuild:Compile" SubType="Designer" LogicalName="mainwindow.xaml" />
+    <Page Include="CharliVision\SettingsWindow.xaml" Generator="MSBuild:Compile" SubType="Designer" LogicalName="settingswindow.xaml" />
+    <Resource Remove="charlivision.ico" />
+    <Resource Include="charlivision.ico" LogicalName="charlivision.ico" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Velopack" Version="1.2.161" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="LocalAlignment\**\*" />
+    <Page Remove="LocalAlignment\**\*" />
+    <None Remove="LocalAlignment\**\*" />
+    <EmbeddedResource Remove="LocalAlignment\**\*" />
   </ItemGroup>
 </Project>

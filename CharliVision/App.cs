@@ -1,0 +1,263 @@
+using System;
+using System.CodeDom.Compiler;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Threading;
+using Velopack;
+using Velopack.Locators;
+
+namespace CharliVision;
+
+public class App : Application
+{
+	private Mutex? _instanceMutex;
+
+	private bool _ownsMutex;
+
+	public App()
+	{
+		DispatcherUnhandledException += (object sender, DispatcherUnhandledExceptionEventArgs e) =>
+		{
+			SettingsStore.Log(e.Exception);
+			MessageBox.Show("Charli Vision hat einen Fehler festgestellt. Details: %APPDATA%\\CharliVision\\errors.log", "Charli Vision", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			e.Handled = true;
+		};
+	}
+
+	protected override void OnStartup(StartupEventArgs e)
+	{
+		if (Array.Exists(e.Args, (string x) => x.Equals("--update-feed-qa", StringComparison.OrdinalIgnoreCase)))
+		{
+			string path = Path.Combine(Path.GetTempPath(), "CharliVision-feed-qa.txt");
+			try
+			{
+				string result = Task.Run(async () =>
+				{
+					SignedVisionSource source = new SignedVisionSource();
+					VelopackAssetFeed velopackAssetFeed = await source.GetReleaseFeed(VelopackLocator.Current.Log, "CharliVision.Desktop", "win");
+					VelopackAsset full = velopackAssetFeed.Assets.First((VelopackAsset a) => a.Type.ToString() == "Full");
+					VelopackAsset delta = velopackAssetFeed.Assets.FirstOrDefault((VelopackAsset a) => a.Type.ToString() == "Delta");
+					if ((object)delta != null)
+					{
+						string path2 = Path.GetTempFileName();
+						try
+						{
+							await source.DownloadReleaseEntry(VelopackLocator.Current.Log, delta, path2, (int _) =>
+							{
+							});
+						}
+						finally
+						{
+							File.Delete(path2);
+						}
+					}
+					return "PASS: authenticated pinned public feed; full=" + full.Version?.ToString() + "; delta download=" + (((object)delta == null) ? "not available" : "verified");
+				}).GetAwaiter().GetResult();
+				File.WriteAllText(path, result);
+			}
+			catch (Exception ex)
+			{
+				File.WriteAllText(path, "FAIL: " + ex);
+				Environment.ExitCode = 1;
+			}
+			Shutdown();
+			return;
+		}
+		string text = Array.Find(e.Args, (string x) => x.StartsWith("--vinyl-frame-test", StringComparison.OrdinalIgnoreCase));
+		if (text != null)
+		{
+			string mode;
+			if (text.EndsWith("-light", StringComparison.OrdinalIgnoreCase))
+			{
+				mode = "Light";
+			}
+			else if (text.EndsWith("-balanced", StringComparison.OrdinalIgnoreCase))
+			{
+				mode = "Balanced";
+			}
+			else if (text.EndsWith("-smooth", StringComparison.OrdinalIgnoreCase))
+			{
+				mode = "Smooth";
+			}
+			else if (text.EndsWith("-high", StringComparison.OrdinalIgnoreCase))
+			{
+				mode = "High";
+			}
+			else if (text.EndsWith("-long", StringComparison.OrdinalIgnoreCase))
+			{
+				mode = "Long";
+			}
+			else if (text.EndsWith("-native", StringComparison.OrdinalIgnoreCase))
+			{
+				mode = "Native";
+			}
+			else
+			{
+				mode = (text.EndsWith("-linear", StringComparison.OrdinalIgnoreCase) ? "Linear" : "Cinematic");
+			}
+			FramePacingSmokeTest.RunBlocking(this, mode);
+			return;
+		}
+		if (Array.Exists(e.Args, (string x) => x.Equals("--v6-overlay-qa", StringComparison.OrdinalIgnoreCase)))
+		{
+			if (!V6OverlayQa.Run())
+			{
+				Environment.ExitCode = 1;
+			}
+			Shutdown();
+			return;
+		}
+		if (Array.Exists(e.Args, (string x) => x.Equals("--lyrics-coverage-test", StringComparison.OrdinalIgnoreCase)))
+		{
+			if (!LyricsCoverageTests.Run())
+			{
+				Environment.ExitCode = 1;
+			}
+			Shutdown();
+			return;
+		}
+		if (Array.Exists(e.Args, (string x) => x.Equals("--spotify-skip-test", StringComparison.OrdinalIgnoreCase)))
+		{
+			if (!SpotifySessionSmokeTest.Run(resume: true, skipAndRestore: true))
+			{
+				Environment.ExitCode = 2;
+			}
+			Shutdown();
+			return;
+		}
+		if (Array.Exists(e.Args, (string x) => x.Equals("--spotify-session-test", StringComparison.OrdinalIgnoreCase)))
+		{
+			if (!SpotifySessionSmokeTest.Run(resume: true))
+			{
+				Environment.ExitCode = 2;
+			}
+			Shutdown();
+			return;
+		}
+		if (Array.Exists(e.Args, (string x) => x.Equals("--alignment-self-test", StringComparison.OrdinalIgnoreCase)))
+		{
+			if (!LocalAlignmentSmokeTest.Run())
+			{
+				Environment.ExitCode = 1;
+			}
+			Shutdown();
+			return;
+		}
+		if (Array.Exists(e.Args, (string x) => x.Equals("--self-test", StringComparison.OrdinalIgnoreCase)))
+		{
+			if (!SelfTests.Run())
+			{
+				Environment.ExitCode = 1;
+			}
+			Shutdown();
+			return;
+		}
+		if (Array.Exists(e.Args, (string x) => x.Equals("--v4-window-qa", StringComparison.OrdinalIgnoreCase)))
+		{
+			if (!V4WindowQa.Run())
+			{
+				Environment.ExitCode = 1;
+			}
+			Shutdown();
+			return;
+		}
+		if (Array.Exists(e.Args, (string x) => x.Equals("--hotkey-e2e", StringComparison.OrdinalIgnoreCase)))
+		{
+			if (!GlobalHotkeySmokeTest.Run())
+			{
+				Environment.ExitCode = 1;
+			}
+			Shutdown();
+			return;
+		}
+		_instanceMutex = new Mutex(initiallyOwned: true, "Local\\CharliVisionStandaloneApp", out _ownsMutex);
+		if (!_ownsMutex)
+		{
+			Shutdown();
+			return;
+		}
+		base.OnStartup(e);
+		if (!Array.Exists(e.Args, (string x) => x.StartsWith("--settings-preview", StringComparison.OrdinalIgnoreCase)) && !Array.Exists(e.Args, (string x) => x.Equals("--glass-capture", StringComparison.OrdinalIgnoreCase)) && !Array.Exists(e.Args, (string x) => x.Equals("--glass-capture-sync", StringComparison.OrdinalIgnoreCase)) && !Array.Exists(e.Args, (string x) => x.StartsWith("--settings-capture", StringComparison.OrdinalIgnoreCase)))
+		{
+			return;
+		}
+		Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+		{
+			Window mainWindow = MainWindow;
+			MainWindow overlay = mainWindow as MainWindow;
+			if (overlay != null)
+			{
+				if (Array.Exists(e.Args, (string x) => x.Equals("--settings-preview-app", StringComparison.OrdinalIgnoreCase)))
+				{
+					overlay.OpenAdvancedSettings("App");
+				}
+				else if (Array.Exists(e.Args, (string x) => x.Equals("--settings-preview-keys", StringComparison.OrdinalIgnoreCase)))
+				{
+					overlay.OpenAdvancedSettings("Keys");
+				}
+				else if (Array.Exists(e.Args, (string x) => x.StartsWith("--settings-capture", StringComparison.OrdinalIgnoreCase)))
+				{
+					MainWindow mainWindow2 = overlay;
+					string section = (Array.Exists(e.Args, (string x) => x.EndsWith("-design", StringComparison.OrdinalIgnoreCase)) ? "Design" : (Array.Exists(e.Args, (string x) => x.EndsWith("-keys", StringComparison.OrdinalIgnoreCase)) ? "Keys" : (Array.Exists(e.Args, (string x) => x.EndsWith("-lyrics", StringComparison.OrdinalIgnoreCase)) ? "Lyrics" : "Playback")));
+					mainWindow2.OpenAdvancedSettings(section);
+				}
+				else
+				{
+					overlay.OpenSettings();
+				}
+				if (Array.Exists(e.Args, (string x) => x.StartsWith("--glass-capture", StringComparison.OrdinalIgnoreCase)) || Array.Exists(e.Args, (string x) => x.StartsWith("--settings-capture", StringComparison.OrdinalIgnoreCase)))
+				{
+					DispatcherTimer previewTimer = new DispatcherTimer
+					{
+						Interval = TimeSpan.FromMilliseconds(650L)
+					};
+					previewTimer.Tick += (object? _, EventArgs _) =>
+					{
+						previewTimer.Stop();
+						try
+						{
+							if (Array.Exists(e.Args, (string x) => x.Equals("--glass-capture-sync", StringComparison.OrdinalIgnoreCase)))
+							{
+								overlay.CaptureGlassSyncPreview();
+							}
+							else if (Array.Exists(e.Args, (string x) => x.StartsWith("--settings-capture", StringComparison.OrdinalIgnoreCase)))
+							{
+								overlay.CaptureSettingsPreview();
+							}
+							else
+							{
+								overlay.CaptureGlassPreview();
+							}
+						}
+						catch (Exception exception)
+						{
+							SettingsStore.Log(exception);
+						}
+					};
+					previewTimer.Start();
+				}
+			}
+		}));
+	}
+
+	protected override void OnExit(ExitEventArgs e)
+	{
+		if (_ownsMutex)
+		{
+			_instanceMutex?.ReleaseMutex();
+		}
+		_instanceMutex?.Dispose();
+		base.OnExit(e);
+	}
+
+	[DebuggerNonUserCode]
+	[GeneratedCode("PresentationBuildTasks", "10.0.12.0")]
+	public void InitializeComponent()
+	{
+		StartupUri = new Uri("MainWindow.xaml", UriKind.Relative);
+	}
+}

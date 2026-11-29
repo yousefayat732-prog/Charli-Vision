@@ -1,0 +1,3 @@
+# Project Infinity — development baseline
+
+This branch restores the locally recovered 1.7.12 codebase, not an official 3.0 release. The project now builds from pinned NuGet dependencies without an existing installation. The recovered sources are not byte-identical original authoring sources. Local baseline: 146 passing self-tests. After duration-aware word motion, unified chromatic rendering, and asynchronous diagnostic output: 147 passing self-tests, 0 errors. Compiler warnings and full product acceptance remain open. No publication or production installation has been performed. The 3.0 release must pass the full acceptance checklist before release.

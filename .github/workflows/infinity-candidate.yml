@@ -1,0 +1,40 @@
+name: Infinity candidate validation
+on:
+  push:
+    branches: [feature/v3-project-infinity]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - name: Locked restore and build
+        shell: pwsh
+        run: |
+          dotnet restore CharliVision.csproj --locked-mode
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build CharliVision.csproj -c Release --no-restore
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Isolated self tests
+        shell: pwsh
+        run: |
+          $env:CHARLI_VISION_RECON_QA = '1'
+          $exe = Join-Path $PWD 'bin/Release/net10.0-windows10.0.19041.0/CharliVision.exe'
+          $p = Start-Process $exe -ArgumentList '--self-test' -PassThru
+          if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Self tests failed' }
+          $rows = Get-Content "$env:APPDATA/CharliVision-Reconstructed-QA/self-test.txt"
+          $pass = @($rows | Where-Object {$_ -like 'PASS:*'}).Count
+          $fail = @($rows | Where-Object {$_ -like 'FAIL:*'}).Count
+          if ($pass -lt 147 -or $fail -ne 0) { throw "Self test regression: $pass passed, $fail failed" }
+          Write-Host "PASS=$pass FAIL=$fail"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: infinity-self-test-report
+          path: ${{ env.APPDATA }}/CharliVision-Reconstructed-QA/self-test.txt
+          if-no-files-found: warn
