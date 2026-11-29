@@ -27,7 +27,12 @@ jobs:
           $exe = Join-Path $env:RUNNER_TEMP 'vision-publish/CharliVision.exe'
           foreach ($test in '--self-test','--v4-window-qa','--v6-overlay-qa') {
             $p = Start-Process $exe -ArgumentList $test -PassThru
-            if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw "$test failed" }
+            if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) {
+              $q = "$env:APPDATA/CharliVision-Reconstructed-QA"
+              Get-ChildItem $q -Filter '*qa.txt' -File | ForEach-Object { Get-Content $_.FullName }
+              if (Test-Path "$q/self-test.txt") { Get-Content "$q/self-test.txt" | Where-Object {$_ -like 'FAIL:*'} }
+              throw "$test failed"
+            }
           }
           $rows = Get-Content "$env:APPDATA/CharliVision-Reconstructed-QA/self-test.txt"
           $pass = @($rows | Where-Object {$_ -like 'PASS:*'}).Count
