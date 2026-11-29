@@ -18,7 +18,8 @@ public sealed class SmoothScrollController : IDisposable
 
 	private double _target;
 
-	private double _lastTime;
+	private double _motionStart;
+    private double _motionFrom;
 
 	private double _lastIssuedOffset;
 
@@ -90,12 +91,16 @@ public sealed class SmoothScrollController : IDisposable
 				Stop();
 				SetOffset(num);
 			}
-			else if (!_active)
-			{
-				_active = true;
-				_lastTime = _clock.Elapsed.TotalSeconds;
-				CompositionTarget.Rendering += OnRender;
-			}
+			else
+            {
+                _motionFrom = _viewer.VerticalOffset;
+                _motionStart = _clock.Elapsed.TotalSeconds;
+                if (!_active)
+                {
+                    _active = true;
+                    CompositionTarget.Rendering += OnRender;
+                }
+            }
 		}
 	}
 
@@ -110,24 +115,19 @@ public sealed class SmoothScrollController : IDisposable
 			Stop();
 			return;
 		}
-		double totalSeconds = _clock.Elapsed.TotalSeconds;
-		double num = Math.Clamp(totalSeconds - _lastTime, 0.0, 0.08);
-		_lastTime = totalSeconds;
-		double num2 = Math.Clamp(_target, 0.0, Math.Max(0.0, _viewer.ScrollableHeight));
-		double num3 = num2 - _viewer.VerticalOffset;
-		if (Math.Abs(num3) < 0.35 || _viewer.ScrollableHeight < 0.5)
-		{
-			SetOffset(num2);
-			Stop();
-		}
-		else
-		{
-			double num4 = 1.0 - Math.Exp((0.0 - num) / 0.065);
-			SetOffset(_viewer.VerticalOffset + num3 * num4);
-		}
-	}
+		double target = Math.Clamp(_target, 0.0, Math.Max(0.0, _viewer.ScrollableHeight));
+        double progress = Math.Clamp((_clock.Elapsed.TotalSeconds - _motionStart) / .22, 0.0, 1.0);
+        if (progress >= 1.0 || Math.Abs(target - _viewer.VerticalOffset) < .35)
+        {
+            SetOffset(target);
+            Stop();
+            return;
+        }
+        double eased = 1 - Math.Pow(1 - progress, 3);
+        SetOffset(_motionFrom + (target - _motionFrom) * eased);
+    }
 
-	public void ResetToTop()
+    public void ResetToTop()
 	{
 		if (!_disposed)
 		{
