@@ -48,6 +48,16 @@ internal static class VisionDataBackup
         }
     }
 
+    internal static bool IsDailyBackupDue(string root,DateTime utcNow)
+    {
+        string folder=Path.Combine(root,"Backups");
+        if(!Directory.Exists(folder))return true;
+        if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked backup folder.");
+        return !Directory.EnumerateFiles(folder,"vision-*.zip").Any(path=>GeneratedName.IsMatch(Path.GetFileName(path)) &&
+            (File.GetAttributes(path)&FileAttributes.ReparsePoint)==0 && File.GetLastWriteTimeUtc(path)<=utcNow.AddMinutes(5) &&
+            utcNow-File.GetLastWriteTimeUtc(path)<TimeSpan.FromDays(1));
+    }
+
     internal static string Create(string root, CancellationToken token = default)
     {
         lock (Gate)

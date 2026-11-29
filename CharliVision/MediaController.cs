@@ -101,7 +101,7 @@ public sealed class MediaController : IDisposable
 
 	private void Unsubscribe()
 	{
-		if ((object)_session != null)
+		if (_session is not null)
 		{
 			try
 			{
@@ -118,7 +118,7 @@ public sealed class MediaController : IDisposable
 
 	private void SetSession(GlobalSystemMediaTransportControlsSession? session)
 	{
-		if ((object)_session != session)
+		if (!ReferenceEquals(_session, session))
 		{
 			Unsubscribe();
 			_session = session;
@@ -126,7 +126,7 @@ public sealed class MediaController : IDisposable
 			_trackKey = "";
 			_lastReportedDuration = null;
 			Clock.Reset();
-			if ((object)session != null)
+			if (session is not null)
 			{
 				session.MediaPropertiesChanged += MediaChanged;
 				session.PlaybackInfoChanged += PlaybackChanged;
@@ -144,7 +144,7 @@ public sealed class MediaController : IDisposable
 		long began = Stopwatch.GetTimestamp();
 		try
 		{
-			if ((object)_manager == null)
+			if (_manager is null)
 			{
 				_manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
 				_manager.SessionsChanged += ManagerChanged;
@@ -155,13 +155,13 @@ public sealed class MediaController : IDisposable
 			{
 				_lastDiscovery = timestamp;
 				_needsDiscovery = false;
-				GlobalSystemMediaTransportControlsSession globalSystemMediaTransportControlsSession = _manager.GetSessions().FirstOrDefault((GlobalSystemMediaTransportControlsSession s) => s.SourceAppUserModelId.Contains("spotify", StringComparison.OrdinalIgnoreCase));
-				if ((object)_session == null || (object)globalSystemMediaTransportControlsSession == null || _session.SourceAppUserModelId != globalSystemMediaTransportControlsSession.SourceAppUserModelId)
+				GlobalSystemMediaTransportControlsSession? globalSystemMediaTransportControlsSession = _manager.GetSessions().FirstOrDefault((GlobalSystemMediaTransportControlsSession s) => s.SourceAppUserModelId.Contains("spotify", StringComparison.OrdinalIgnoreCase));
+				if (_session is null || globalSystemMediaTransportControlsSession is null || _session.SourceAppUserModelId != globalSystemMediaTransportControlsSession.SourceAppUserModelId)
 				{
 					SetSession(globalSystemMediaTransportControlsSession);
 				}
 			}
-			if ((object)_session == null)
+			if (_session is null)
 			{
 				Clock.Reset();
 				if (_hadSpotify)
@@ -175,7 +175,7 @@ public sealed class MediaController : IDisposable
 			}
 			_hadSpotify = true;
 			GlobalSystemMediaTransportControlsSessionPlaybackInfo playbackInfo = _session.GetPlaybackInfo();
-			bool playing = (object)playbackInfo != null && playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+			bool playing = playbackInfo is not null && playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
 			double rate = playbackInfo?.PlaybackRate ?? 1.0;
 			if (rate <= 0.0 || !double.IsFinite(rate))
 			{
@@ -195,7 +195,7 @@ public sealed class MediaController : IDisposable
 				Stopwatch metaTimer = Stopwatch.StartNew();
 				GlobalSystemMediaTransportControlsSessionMediaProperties globalSystemMediaTransportControlsSessionMediaProperties = await _session.TryGetMediaPropertiesAsync();
 				LastMetadataQueryMs = metaTimer.Elapsed.TotalMilliseconds;
-				if ((object)globalSystemMediaTransportControlsSessionMediaProperties != null)
+				if (globalSystemMediaTransportControlsSessionMediaProperties is not null)
 				{
 					string title = (string.IsNullOrWhiteSpace(globalSystemMediaTransportControlsSessionMediaProperties.Title) ? "CHARLI VISION" : globalSystemMediaTransportControlsSessionMediaProperties.Title.Trim());
 					string artist = (string.IsNullOrWhiteSpace(globalSystemMediaTransportControlsSessionMediaProperties.Artist) ? "SPOTIFY" : globalSystemMediaTransportControlsSessionMediaProperties.Artist.Trim());
@@ -232,7 +232,7 @@ public sealed class MediaController : IDisposable
 			try
 			{
 				GlobalSystemMediaTransportControlsSessionManager? manager = _manager;
-				if ((object)manager != null)
+				if (manager is not null)
 				{
 					manager.SessionsChanged -= ManagerChanged;
 				}
@@ -292,7 +292,7 @@ public sealed class MediaController : IDisposable
 
 	public async Task Toggle()
 	{
-		if ((object)_session != null)
+		if (_session is not null)
 		{
 			await _session.TryTogglePlayPauseAsync();
 		}
@@ -300,7 +300,7 @@ public sealed class MediaController : IDisposable
 
 	public async Task Next()
 	{
-		if ((object)_session != null)
+		if (_session is not null)
 		{
 			await _session.TrySkipNextAsync();
 		}
@@ -308,7 +308,7 @@ public sealed class MediaController : IDisposable
 
 	public async Task Previous()
 	{
-		if ((object)_session != null)
+		if (_session is not null)
 		{
 			await _session.TrySkipPreviousAsync();
 		}
@@ -360,7 +360,7 @@ public sealed class MediaController : IDisposable
 		try
 		{
 			GlobalSystemMediaTransportControlsSessionManager? manager = _manager;
-			if ((object)manager != null)
+			if (manager is not null)
 			{
 				manager.SessionsChanged -= ManagerChanged;
 			}

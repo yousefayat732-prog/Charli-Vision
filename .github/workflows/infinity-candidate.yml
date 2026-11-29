@@ -18,7 +18,7 @@ jobs:
         run: |
           dotnet restore CharliVision.csproj -r win-x64 --locked-mode
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish CharliVision.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=false -o "$env:RUNNER_TEMP/vision-publish"
+          dotnet publish CharliVision.csproj -c Release -r win-x64 --self-contained true --no-restore -warnaserror -p:PublishSingleFile=false -o "$env:RUNNER_TEMP/vision-publish"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Isolated self tests and synthetic WPF QA
         shell: pwsh
@@ -37,7 +37,7 @@ jobs:
           $rows = Get-Content "$env:APPDATA/CharliVision-Reconstructed-QA/self-test.txt"
           $pass = @($rows | Where-Object {$_ -like 'PASS:*'}).Count
           $fail = @($rows | Where-Object {$_ -like 'FAIL:*'}).Count
-          if ($pass -lt 153 -or $fail -ne 0) { throw "Self test regression: $pass passed, $fail failed" }
+          if ($pass -lt 159 -or $fail -ne 0) { throw "Self test regression: $pass passed, $fail failed" }
           Write-Host "PASS=$pass FAIL=$fail"
       - name: Package unsigned release candidate
         shell: pwsh
@@ -45,7 +45,7 @@ jobs:
           dotnet tool install -g vpk --version 1.2.161
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $root = "$env:RUNNER_TEMP/vision-packages"
-          vpk pack -u CharliVision.Desktop -v 3.0.0-rc.1 -p "$env:RUNNER_TEMP/vision-publish" -e CharliVision.exe -o $root -c win -r win-x64 --packTitle "Charli Vision 3.0 Preview" --packAuthors "Charli Vision"
+          vpk pack -u CharliVision.Desktop -v 3.0.0-rc.3 -p "$env:RUNNER_TEMP/vision-publish" -e CharliVision.exe -o $root -c win -r win-x64 --packTitle "Charli Vision 3.0 Preview" --packAuthors "Charli Vision"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $feed = Get-Content "$root/releases.win.json" -Raw | ConvertFrom-Json
           foreach ($asset in $feed.Assets) {
@@ -61,13 +61,13 @@ jobs:
           if (Test-Path $exe) { throw 'Runner must be clean' }
           $p = Start-Process $setup -ArgumentList '--silent' -PassThru
           if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installer failed' }
-          if (!(Test-Path $exe) -or (Get-Item $exe).VersionInfo.ProductVersion -ne '3.0.0-rc.1') { throw 'Incorrect installed product version' }
+          if (!(Test-Path $exe) -or (Get-Item $exe).VersionInfo.ProductVersion -ne '3.0.0-rc.3') { throw 'Incorrect installed product version' }
           $env:CHARLI_VISION_RECON_QA = '1'
           $p = Start-Process $exe -ArgumentList '--self-test' -PassThru
           if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installed self tests failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: charli-vision-v3.0.0-rc.1-unsigned
+          name: charli-vision-v3.0.0-rc.3-unsigned
           path: ${{ runner.temp }}/vision-packages
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

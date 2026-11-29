@@ -49,7 +49,7 @@ public static class FramePacingSmokeTest
 		}
 		vinyl.SetTrack(playing: true, MakeTestArt(), changed: true);
 		UIElement display = vinyl;
-		RotateTransform rotateTransform = null;
+		RotateTransform? rotateTransform = null;
 		if (nativeMode)
 		{
 			vinyl.Measure(new Size(350.0, 350.0));
@@ -107,8 +107,8 @@ public static class FramePacingSmokeTest
 		}
 		long renderUpdates = 0L;
 		bool done = false;
-		EventHandler callback = null;
-		DispatcherTimer timer = null;
+		EventHandler? callback = null;
+		DispatcherTimer? timer = null;
 		callback = (object? _, EventArgs _) =>
 		{
 			if (!done)

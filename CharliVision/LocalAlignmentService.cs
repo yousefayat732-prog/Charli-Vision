@@ -70,7 +70,7 @@ public static class LocalAlignmentService
 			}
 			if (HasWordTiming && !readOnlyList.Any((LyricLine x) =>
 			{
-				IReadOnlyList<LyricWord> words = x.Words;
+				IReadOnlyList<LyricWord>? words = x.Words;
 				return words != null && words.Count > 0;
 			}))
 			{
@@ -241,7 +241,7 @@ public static class LocalAlignmentService
 
 	public static async Task<Preview> AlignAsync(string audioPath, string lyricsPath, string language, IProgress<string>? progress, CancellationToken cancellation)
 	{
-		if (!TryGetConfig(out EnvironmentConfig env) || (object)env == null)
+		if (!TryGetConfig(out EnvironmentConfig? env) || env is null)
 		{
 			throw new InvalidOperationException("Lokale KI-Umgebung nicht eingerichtet. Spotify und Lyrics funktionieren ohne sie.");
 		}
@@ -331,7 +331,7 @@ public static class LocalAlignmentService
 					{
 						while (true)
 						{
-							string text4 = await process.StandardError.ReadLineAsync();
+							string? text4 = await process.StandardError.ReadLineAsync();
 							if (text4 == null)
 							{
 								break;
@@ -344,7 +344,7 @@ public static class LocalAlignmentService
 					});
 					while (true)
 					{
-						string text = await process.StandardOutput.ReadLineAsync(cancellation);
+						string? text = await process.StandardOutput.ReadLineAsync(cancellation);
 						if (text == null)
 						{
 							break;
@@ -366,11 +366,11 @@ public static class LocalAlignmentService
 					{
 						try
 						{
-							Directory.CreateDirectory(Path.GetDirectoryName(cacheFile));
+							Directory.CreateDirectory((Path.GetDirectoryName(cacheFile) ?? throw new IOException("Missing cache directory")));
 							string text3 = cacheFile + ".tmp." + Guid.NewGuid().ToString("N");
 							File.WriteAllText(text3, text2, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 							File.Move(text3, cacheFile, overwrite: true);
-							foreach (FileInfo item2 in (from x in Directory.GetFiles(Path.GetDirectoryName(cacheFile), "*.json")
+							foreach (FileInfo item2 in (from x in Directory.GetFiles((Path.GetDirectoryName(cacheFile) ?? throw new IOException("Missing cache directory")), "*.json")
 								select new FileInfo(x) into x
 								orderby x.LastWriteTimeUtc descending
 								select x).Skip(40))

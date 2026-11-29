@@ -111,7 +111,7 @@ public sealed class LyricsLibrary
 		IReadOnlyList<LyricLine> readOnlyList = WordLyricsParser.ParseLyricsfile(yaml);
 		if (readOnlyList.Count == 0 || !readOnlyList.Any((LyricLine l) =>
 		{
-			IReadOnlyList<LyricWord> words = l.Words;
+			IReadOnlyList<LyricWord>? words = l.Words;
 			return words != null && words.Count > 0;
 		}))
 		{

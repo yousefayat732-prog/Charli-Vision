@@ -103,7 +103,7 @@ public sealed class LyricsService : IDisposable
 		lock (_lock)
 		{
 			IReadOnlyList<LyricAlternative> result;
-			if (!_choices.TryGetValue(songKey, out IReadOnlyList<LyricAlternative> value))
+			if (!_choices.TryGetValue(songKey, out IReadOnlyList<LyricAlternative>? value))
 			{
 				IReadOnlyList<LyricAlternative> readOnlyList = Array.Empty<LyricAlternative>();
 				result = readOnlyList;
@@ -192,13 +192,13 @@ public sealed class LyricsService : IDisposable
 			return LyricResult.Unavailable("Spotify-Titel fehlt");
 		}
 		string key = SongKey(title, artist, album, duration);
-		string importWords = _library.GetImportWords(key);
+		string? importWords = _library.GetImportWords(key);
 		if (!string.IsNullOrWhiteSpace(importWords))
 		{
 			IReadOnlyList<LyricLine> readOnlyList = WordLyricsParser.ParseLyricsfile(importWords);
 			if (readOnlyList.Count > 0 && readOnlyList.Any((LyricLine l) =>
 			{
-				IReadOnlyList<LyricWord> words = l.Words;
+				IReadOnlyList<LyricWord>? words = l.Words;
 				return words != null && words.Count > 0;
 			}))
 			{
@@ -209,13 +209,13 @@ public sealed class LyricsService : IDisposable
 				return lyricResult;
 			}
 		}
-		string import = _library.GetImport(key);
+		string? import = _library.GetImport(key);
 		if (!string.IsNullOrWhiteSpace(import))
 		{
 			IReadOnlyList<LyricLine> readOnlyList2 = ParseLrc(import);
 			LyricResult lyricResult2 = ((readOnlyList2.Count > 0) ? new LyricResult(readOnlyList2, "Lokale LRC-Datei", Synchronized: true, "Eigene Datei", readOnlyList2.Any((LyricLine x) =>
 			{
-				IReadOnlyList<LyricWord> words = x.Words;
+				IReadOnlyList<LyricWord>? words = x.Words;
 				return words != null && words.Count > 0;
 			}) ? "Word" : "Line") : new LyricResult(Array.Empty<LyricLine>(), "Lokaler Lesetext", Synchronized: false, "Eigene Datei", "Plain", import));
 			SetStatus(lyricResult2);
@@ -227,7 +227,7 @@ public sealed class LyricsService : IDisposable
 		{
 			lock (_lock)
 			{
-				if (_cache.TryGetValue(key, out CacheEntry value) && value.Expires > DateTimeOffset.UtcNow)
+				if (_cache.TryGetValue(key, out CacheEntry? value) && value.Expires > DateTimeOffset.UtcNow)
 				{
 					LastCacheHit = true;
 					LastLookupMs = 0.0;
@@ -236,8 +236,8 @@ public sealed class LyricsService : IDisposable
 				}
 			}
 		}
-		LyricResult persisted = _diskCache?.Read(key);
-		if (!force && (object)persisted != null)
+		LyricResult? persisted = _diskCache?.Read(key);
+		if (!force && persisted is not null)
 		{
 			LastCacheHit = true;
 			LastLookupMs = 0.0;
@@ -255,7 +255,7 @@ public sealed class LyricsService : IDisposable
 			{
 				lock (_lock)
 				{
-					if (_cache.TryGetValue(key, out CacheEntry value2) && value2.Expires > DateTimeOffset.UtcNow)
+					if (_cache.TryGetValue(key, out CacheEntry? value2) && value2.Expires > DateTimeOffset.UtcNow)
 					{
 						LastCacheHit = true;
 						LastLookupMs = 0.0;
@@ -269,7 +269,7 @@ public sealed class LyricsService : IDisposable
 			LyricResult lyricResult3 = await SearchAsync(title, artist, album, duration, key, token);
 			token.ThrowIfCancellationRequested();
 			LastLookupMs = watch.Elapsed.TotalMilliseconds;
-			if ((object)persisted != null && QualityScore(persisted.Quality) > QualityScore(lyricResult3.Quality))
+			if (persisted is not null && QualityScore(persisted.Quality) > QualityScore(lyricResult3.Quality))
 			{
 				LastCacheHit = true;
 				SetStatus(persisted);
@@ -287,7 +287,7 @@ public sealed class LyricsService : IDisposable
 
 	private async Task<LyricResult> SearchAsync(string title, string artist, string album, TimeSpan? duration, string key, CancellationToken token)
 	{
-		LyricResult best = null;
+		LyricResult? best = null;
 		bool lrclibError = false;
 		if (DateTimeOffset.UtcNow >= _lrclibRetryAfter)
 		{
@@ -297,7 +297,7 @@ public sealed class LyricsService : IDisposable
 				try
 				{
 					LastProviderAttempts++;
-					using JsonDocument jsonDocument = await FetchJson("https://lrclib.net/api/get/" + num, "LRCLIB", token);
+					using JsonDocument? jsonDocument = await FetchJson("https://lrclib.net/api/get/" + num, "LRCLIB", token);
 					if (jsonDocument == null)
 					{
 						_library.RemoveSelection(key);
@@ -350,7 +350,7 @@ public sealed class LyricsService : IDisposable
 						}
 					}
 					LastProviderAttempts++;
-					using JsonDocument document = await FetchJson(text, "LRCLIB", token);
+					using JsonDocument? document = await FetchJson(text, "LRCLIB", token);
 					if (document != null && MetadataMatches(document.RootElement, title, artist, album, duration))
 					{
 						best = Decode(document.RootElement, "LRCLIB");
@@ -369,7 +369,7 @@ public sealed class LyricsService : IDisposable
 					}
 					string url = "https://lrclib.net/api/search?track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(PrimaryArtist(artist));
 					LastProviderAttempts++;
-					using JsonDocument jsonDocument2 = await FetchJson(url, "LRCLIB", token);
+					using JsonDocument? jsonDocument2 = await FetchJson(url, "LRCLIB", token);
 					MarkSearched(key);
 					if (jsonDocument2 != null && jsonDocument2.RootElement.ValueKind == JsonValueKind.Array)
 					{
@@ -425,13 +425,13 @@ public sealed class LyricsService : IDisposable
 		{
 			lrclibError = true;
 		}
-		LyricResult lyricResult2 = best;
-		if (((object)lyricResult2 == null || !lyricResult2.Synchronized) && DateTimeOffset.UtcNow >= _lrclibRetryAfter)
+		LyricResult? lyricResult2 = best;
+		if ((lyricResult2 is null || !lyricResult2.Synchronized) && DateTimeOffset.UtcNow >= _lrclibRetryAfter)
 		{
 			try
 			{
-				LyricResult lyricResult3 = await SearchBroadLrclibAsync(title, artist, album, duration, key, token, best?.Quality ?? "Keine");
-				if ((object)lyricResult3 != null)
+				LyricResult? lyricResult3 = await SearchBroadLrclibAsync(title, artist, album, duration, key, token, best?.Quality ?? "Keine");
+				if (lyricResult3 is not null)
 				{
 					best = lyricResult3;
 				}
@@ -462,8 +462,8 @@ public sealed class LyricsService : IDisposable
 		{
 			try
 			{
-				LyricResult lyricResult4 = await SearchBetterLyricsCacheAsync(title, artist, album, duration, token);
-				if ((object)lyricResult4 != null && lyricResult4.Synchronized)
+				LyricResult? lyricResult4 = await SearchBetterLyricsCacheAsync(title, artist, album, duration, token);
+				if (lyricResult4 is not null && lyricResult4.Synchronized)
 				{
 					return lyricResult4;
 				}
@@ -491,8 +491,8 @@ public sealed class LyricsService : IDisposable
 			{
 				LastProviderAttempts++;
 				string url2 = "https://api.lyrics.ovh/v1/" + Uri.EscapeDataString(PrimaryArtist(artist)) + "/" + Uri.EscapeDataString(title);
-				using JsonDocument jsonDocument3 = await FetchJson(url2, "lyrics.ovh", token);
-				string text2 = ((jsonDocument3 == null) ? null : StringField(jsonDocument3.RootElement, "lyrics"));
+				using JsonDocument? jsonDocument3 = await FetchJson(url2, "lyrics.ovh", token);
+				string? text2 = ((jsonDocument3 == null) ? null : StringField(jsonDocument3.RootElement, "lyrics"));
 				if (!string.IsNullOrWhiteSpace(text2) && text2.Length <= 70000)
 				{
 					return new LyricResult(Array.Empty<LyricLine>(), "Lesetext ohne verifizierte Version und Zeitmarken", Synchronized: false, "lyrics.ovh", "Plain", text2.Trim());
@@ -510,7 +510,7 @@ public sealed class LyricsService : IDisposable
 				}
 			}
 		}
-		if ((object)best != null)
+		if (best is not null)
 		{
 			return best;
 		}
@@ -518,8 +518,8 @@ public sealed class LyricsService : IDisposable
 		{
 			try
 			{
-				LyricResult lyricResult5 = await SearchSuggestedPlainAsync(title, artist, duration, token);
-				if ((object)lyricResult5 != null)
+				LyricResult? lyricResult5 = await SearchSuggestedPlainAsync(title, artist, duration, token);
+				if (lyricResult5 is not null)
 				{
 					return lyricResult5;
 				}
@@ -548,7 +548,7 @@ public sealed class LyricsService : IDisposable
 			{
 				string url = "https://api.betterlyrics.org/getLyrics?s=" + Uri.EscapeDataString(title) + "&a=" + Uri.EscapeDataString(PrimaryArtist(artist)) + "&al=" + Uri.EscapeDataString(album ?? "") + "&d=" + Math.Round(duration.Value.TotalSeconds).ToString(CultureInfo.InvariantCulture);
 				LastProviderAttempts++;
-				using JsonDocument jsonDocument = await FetchJson(url, "Better Lyrics", token);
+				using JsonDocument? jsonDocument = await FetchJson(url, "Better Lyrics", token);
 				if (jsonDocument == null || jsonDocument.RootElement.ValueKind != JsonValueKind.Object)
 				{
 					return null;
@@ -569,7 +569,7 @@ public sealed class LyricsService : IDisposable
 				}
 				bool flag = readOnlyList.Any((LyricLine x) =>
 				{
-					IReadOnlyList<LyricWord> words = x.Words;
+					IReadOnlyList<LyricWord>? words = x.Words;
 					return words != null && words.Count > 0;
 				});
 				return new LyricResult(readOnlyList, flag ? "Wortgenaue Lyrics aus verifiziertem Cache" : "Zeilensynchronisierte Lyrics aus verifiziertem Cache", Synchronized: true, "Better Lyrics (YouTube-Music-Cache)", flag ? "Word" : "Line");
@@ -581,7 +581,7 @@ public sealed class LyricsService : IDisposable
 	private async Task<LyricResult?> SearchSuggestedPlainAsync(string title, string artist, TimeSpan? duration, CancellationToken token)
 	{
 		LastProviderAttempts++;
-		using JsonDocument doc = await FetchJson("https://api.lyrics.ovh/suggest/" + Uri.EscapeDataString(title + " " + PrimaryArtist(artist)), "lyrics.ovh", token);
+		using JsonDocument? doc = await FetchJson("https://api.lyrics.ovh/suggest/" + Uri.EscapeDataString(title + " " + PrimaryArtist(artist)), "lyrics.ovh", token);
 		if (doc == null || doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("data", out var value) || value.ValueKind != JsonValueKind.Array)
 		{
 			return null;
@@ -627,8 +627,8 @@ public sealed class LyricsService : IDisposable
 				break;
 			}
 			LastProviderAttempts++;
-			using JsonDocument jsonDocument = await FetchJson("https://api.lyrics.ovh/v1/" + Uri.EscapeDataString(text2) + "/" + Uri.EscapeDataString(text), "lyrics.ovh", token);
-			string text3 = ((jsonDocument == null) ? null : StringField(jsonDocument.RootElement, "lyrics"));
+			using JsonDocument? jsonDocument = await FetchJson("https://api.lyrics.ovh/v1/" + Uri.EscapeDataString(text2) + "/" + Uri.EscapeDataString(text), "lyrics.ovh", token);
+			string? text3 = ((jsonDocument == null) ? null : StringField(jsonDocument.RootElement, "lyrics"));
 			if (!string.IsNullOrWhiteSpace(text3) && text3.Length <= 70000)
 			{
 				return new LyricResult(Array.Empty<LyricLine>(), "Verifizierter alternativer Lesetext ohne Zeitmarken", Synchronized: false, "lyrics.ovh (alternative Schreibweise)", "Plain", text3.Trim());
@@ -646,7 +646,7 @@ public sealed class LyricsService : IDisposable
 		string stringToEscape = title + " " + PrimaryArtist(artist);
 		string url = "https://lrclib.net/api/search?q=" + Uri.EscapeDataString(stringToEscape);
 		LastProviderAttempts++;
-		using JsonDocument jsonDocument = await FetchJson(url, "LRCLIB", token);
+		using JsonDocument? jsonDocument = await FetchJson(url, "LRCLIB", token);
 		if (jsonDocument == null || jsonDocument.RootElement.ValueKind != JsonValueKind.Array)
 		{
 			return null;
@@ -709,7 +709,7 @@ public sealed class LyricsService : IDisposable
 		{
 			throw new InvalidDataException("Oversized lyrics response");
 		}
-		string text = response.Content.Headers.ContentType?.MediaType;
+		string? text = response.Content.Headers.ContentType?.MediaType;
 		if (text == null || !text.Contains("json", StringComparison.OrdinalIgnoreCase))
 		{
 			throw new InvalidDataException("Lyrics provider did not return JSON");
@@ -811,7 +811,7 @@ public sealed class LyricsService : IDisposable
 					double num4 = Math.Abs(valueOrDefault - duration.Value.TotalSeconds);
 					if (!(num4 <= 4.5) && !(num4 > num) && !(num4 >= num2))
 					{
-						string text = StringField(item, "plainLyrics");
+						string? text = StringField(item, "plainLyrics");
 						if (!string.IsNullOrWhiteSpace(text) && text.Length <= 70000)
 						{
 							jsonElement = item;
@@ -822,7 +822,7 @@ public sealed class LyricsService : IDisposable
 				if (jsonElement.HasValue)
 				{
 					JsonElement valueOrDefault2 = jsonElement.GetValueOrDefault();
-					return new LyricResult(Array.Empty<LyricLine>(), "Lesetext einer ähnlichen Aufnahme – Laufzeit abweichend, nicht synchronisiert", Synchronized: false, "LRCLIB (ähnliche Version)", "Plain", StringField(valueOrDefault2, "plainLyrics").Trim());
+					return new LyricResult(Array.Empty<LyricLine>(), "Lesetext einer ähnlichen Aufnahme – Laufzeit abweichend, nicht synchronisiert", Synchronized: false, "LRCLIB (ähnliche Version)", "Plain", (StringField(valueOrDefault2, "plainLyrics") ?? "").Trim());
 				}
 				return null;
 			}
@@ -960,13 +960,13 @@ public sealed class LyricsService : IDisposable
 		}
 		if (obj.TryGetProperty("hasWordSync", out var value2) && value2.ValueKind == JsonValueKind.True)
 		{
-			string text = StringField(obj, "lyricsfile");
+			string? text = StringField(obj, "lyricsfile");
 			if (!string.IsNullOrWhiteSpace(text))
 			{
 				IReadOnlyList<LyricLine> readOnlyList = WordLyricsParser.ParseLyricsfile(text);
 				if (readOnlyList.Any((LyricLine line) =>
 				{
-					IReadOnlyList<LyricWord> words = line.Words;
+					IReadOnlyList<LyricWord>? words = line.Words;
 					return words != null && words.Count > 0;
 				}))
 				{
@@ -974,7 +974,7 @@ public sealed class LyricsService : IDisposable
 				}
 			}
 		}
-		string text2 = StringField(obj, "syncedLyrics");
+		string? text2 = StringField(obj, "syncedLyrics");
 		if (!string.IsNullOrWhiteSpace(text2))
 		{
 			IReadOnlyList<LyricLine> readOnlyList2 = ParseLrc(text2);
@@ -983,7 +983,7 @@ public sealed class LyricsService : IDisposable
 				return new LyricResult(readOnlyList2, "Zeilensynchronisierte Lyrics", Synchronized: true, source, "Line");
 			}
 		}
-		string text3 = StringField(obj, "plainLyrics");
+		string? text3 = StringField(obj, "plainLyrics");
 		if (!string.IsNullOrWhiteSpace(text3) && text3.Length <= 70000)
 		{
 			return new LyricResult(Array.Empty<LyricLine>(), "Nur Lesetext", Synchronized: false, source, "Plain", text3.Trim());
@@ -996,7 +996,7 @@ public sealed class LyricsService : IDisposable
 		string key = SongKey(title, artist, album, duration);
 		lock (_lock)
 		{
-			if (_choices.TryGetValue(key, out IReadOnlyList<LyricAlternative> value))
+			if (_choices.TryGetValue(key, out IReadOnlyList<LyricAlternative>? value))
 			{
 				return value;
 			}
@@ -1009,7 +1009,7 @@ public sealed class LyricsService : IDisposable
 		try
 		{
 			string url = "https://lrclib.net/api/search?track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(PrimaryArtist(artist));
-			using JsonDocument jsonDocument = await FetchJson(url, "LRCLIB", token);
+			using JsonDocument? jsonDocument = await FetchJson(url, "LRCLIB", token);
 			if (jsonDocument == null || jsonDocument.RootElement.ValueKind != JsonValueKind.Array)
 			{
 				return Array.Empty<LyricAlternative>();
@@ -1044,7 +1044,7 @@ public sealed class LyricsService : IDisposable
 		await _requests.WaitAsync(token);
 		try
 		{
-			using JsonDocument jsonDocument = await FetchJson("https://lrclib.net/api/get/" + id, "LRCLIB", token);
+			using JsonDocument? jsonDocument = await FetchJson("https://lrclib.net/api/get/" + id, "LRCLIB", token);
 			if (jsonDocument == null || !MetadataMatches(jsonDocument.RootElement, title, artist, album, duration))
 			{
 				return null;
@@ -1106,7 +1106,7 @@ public sealed class LyricsService : IDisposable
 				{
 					string url = "https://lrclib.net/api/search?track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(PrimaryArtist(artist));
 					LastProviderAttempts++;
-					using JsonDocument jsonDocument = await FetchJson(url, "LRCLIB", token);
+					using JsonDocument? jsonDocument = await FetchJson(url, "LRCLIB", token);
 					if (jsonDocument != null && jsonDocument.RootElement.ValueKind == JsonValueKind.Array)
 					{
 						IReadOnlyList<LyricAlternative> readOnlyList = RankAlternatives(jsonDocument.RootElement, title, artist, album, duration);
@@ -1130,7 +1130,7 @@ public sealed class LyricsService : IDisposable
 						}
 					}
 				}
-				LyricResult lyricResult2 = await SearchBroadLrclibAsync(title, artist, album, duration, key, token, "Line");
+				LyricResult? lyricResult2 = await SearchBroadLrclibAsync(title, artist, album, duration, key, token, "Line");
 				if (lyricResult2?.Quality == "Word")
 				{
 					token.ThrowIfCancellationRequested();
@@ -1214,7 +1214,7 @@ public sealed class LyricsService : IDisposable
 				{
 					continue;
 				}
-				IReadOnlyList<LyricWord> words = null;
+				IReadOnlyList<LyricWord>? words = null;
 				if (matchCollection2 != null)
 				{
 					int count = matchCollection2.Count;

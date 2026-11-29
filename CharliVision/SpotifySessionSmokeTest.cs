@@ -22,8 +22,8 @@ public static class SpotifySessionSmokeTest
 		{
 			flag = Task.Run(async () =>
 			{
-				GlobalSystemMediaTransportControlsSession session = (await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()).GetSessions().FirstOrDefault((GlobalSystemMediaTransportControlsSession x) => x.SourceAppUserModelId.Contains("spotify", StringComparison.OrdinalIgnoreCase));
-				if ((object)session == null)
+				GlobalSystemMediaTransportControlsSession? session = (await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()).GetSessions().FirstOrDefault((GlobalSystemMediaTransportControlsSession x) => x.SourceAppUserModelId.Contains("spotify", StringComparison.OrdinalIgnoreCase));
+				if (session is null)
 				{
 					rows.Add("BLOCKED: No Spotify media session");
 					return false;
@@ -32,7 +32,7 @@ public static class SpotifySessionSmokeTest
 				string before = globalSystemMediaTransportControlsSessionMediaProperties?.Title ?? "";
 				string text = globalSystemMediaTransportControlsSessionMediaProperties?.Artist ?? "";
 				GlobalSystemMediaTransportControlsSessionPlaybackInfo playbackInfo = session.GetPlaybackInfo();
-				bool playing = (object)playbackInfo != null && playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+				bool playing = playbackInfo is not null && playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
 				rows.Add("TITLE=" + before);
 				rows.Add("ARTIST=" + text);
 				rows.Add("BEFORE_PLAYING=" + playing);
@@ -41,7 +41,7 @@ public static class SpotifySessionSmokeTest
 					bool command = await session.TryPlayAsync();
 					await Task.Delay(1200);
 					GlobalSystemMediaTransportControlsSessionPlaybackInfo playbackInfo2 = session.GetPlaybackInfo();
-					playing = (object)playbackInfo2 != null && playbackInfo2.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+					playing = playbackInfo2 is not null && playbackInfo2.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
 					rows.Add("RESUME_ACCEPTED=" + command);
 					rows.Add("AFTER_PLAYING=" + playing);
 				}
@@ -67,7 +67,7 @@ public static class SpotifySessionSmokeTest
 				rows.Add("TRACK_TITLE=" + latest?.Title);
 				TimeSpan timeSpan = clock.EndTime - clock.StartTime;
 				rows.Add("TRACK_DURATION_MS=" + timeSpan.TotalMilliseconds.ToString("0"));
-				if ((object)latest != null && !string.IsNullOrWhiteSpace(latest.Title) && !string.IsNullOrWhiteSpace(latest.Artist))
+				if (latest is not null && !string.IsNullOrWhiteSpace(latest.Title) && !string.IsNullOrWhiteSpace(latest.Artist))
 				{
 					try
 					{
@@ -85,7 +85,7 @@ public static class SpotifySessionSmokeTest
 						rows.Add("LYRICS_ERROR=" + ex2.GetType().Name);
 					}
 				}
-				return playing && (object)latest != null && clock.EndTime > clock.StartTime;
+				return playing && latest is not null && clock.EndTime > clock.StartTime;
 			}).GetAwaiter().GetResult();
 		}
 		catch (Exception ex)

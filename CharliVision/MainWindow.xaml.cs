@@ -125,6 +125,11 @@ public partial class MainWindow : Window, IComponentConnector
 	private double _lastAudioRetry;
 
 	private double _lastOcclusionProbe;
+    private readonly SmartDesktopContrast _smartContrast = new();
+    private readonly DispatcherTimer _placementSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    private readonly DispatcherTimer _dailyBackupTimer = new() { Interval=TimeSpan.FromMinutes(2) };
+    private readonly CancellationTokenSource _dailyBackupCancellation = new();
+    private int _dailyBackupRunning;
     private readonly FramePacingScheduler _decorationScheduler = new();
     private double _lastDecorationTime;
     private double _monitorHz = 60;
@@ -168,7 +173,7 @@ public partial class MainWindow : Window, IComponentConnector
 	{
 		get
 		{
-			if ((object)_lastTrack != null && !_lastTrack.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase))
+			if (_lastTrack is not null && !_lastTrack.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase))
 			{
 				return _lastTrack.Artist + " — " + _lastTrack.Title;
 			}
@@ -252,7 +257,7 @@ public partial class MainWindow : Window, IComponentConnector
 			string value2 = text;
 			DateTimeOffset? lyricsNextRetryAt = _lyricsNextRetryAt;
 			string text2 = ((!lyricsNextRetryAt.HasValue) ? "nicht geplant" : lyricsNextRetryAt.GetValueOrDefault().ToLocalTime().ToString("HH:mm:ss"));
-			string value3 = (((object)_lastTrack != null) ? (_lastTrack.Artist + " – " + _lastTrack.Title) : "Noch kein Spotify-Titel");
+			string? value3 = ((_lastTrack is not null) ? (_lastTrack.Artist + " – " + _lastTrack.Title) : "Noch kein Spotify-Titel");
 			return $"Track: {value3} | Zustand: {_lyricsPipelineState}\nFormat: {_lyricResult.Quality} | {value}\nQuelle: {_lyricResult.Source} | {value2}\nZeilen: {_lines.Count} | Tatsächlicher Renderer: " + (LyricsRendererVisible ? "sichtbar" : "ausgeblendet") + "\n" + $"Aktueller Offset: {_syncSettings.EffectiveMs(_songKey, _deviceKey):+0;-0;0} ms | " + "Zwischenspeicher: " + (_lyricsService.LastCacheHit ? "ja" : "nein") + " | " + $"Anfragen: {_lyricsService.LastProviderAttempts} | " + "Automatischer Neuversuch: " + text2 + "\n" + ((_lyricsLastError.Length > 0) ? ("Letzter Hinweis: " + _lyricsLastError) : "");
 			IL_00b0:
 			text = "Aufnahmeversion nicht unabhängig bestätigt";
@@ -266,6 +271,11 @@ public partial class MainWindow : Window, IComponentConnector
 	public MainWindow()
 	{
 		InitializeComponent();
+        if(LiveAcceptance.Requested)
+        {
+            _settings.AutomaticUpdateChecks=false;_settings.AutomaticDailyBackup=false;
+            _settings.GlobalHotkeysEnabled=false;_settings.AutoStart=false;_settings.ClickThrough=false;
+        }
 		ImageBrush opacityMask = AtmosphereMask.Create();
 		LyricsAtmosphere.OpacityMask = opacityMask;
 		LyricsAtmosphereSecondary.OpacityMask = opacityMask;
@@ -315,9 +325,11 @@ public partial class MainWindow : Window, IComponentConnector
 		IL_0422:
 		SourceInitialized += (object? _, EventArgs _) =>
 		{
-			UpdateWindowStyles();
-			_desktop.Attach();
-			_hotkeys = new HotkeyManager(this, _settings, ExecuteAction);
+			if(!LiveAcceptance.Requested)
+            {
+                UpdateWindowStyles();_desktop.Attach();
+                _hotkeys=new HotkeyManager(this,_settings,ExecuteAction);
+            }
 		};
 		_media.Changed += OnTrackChanged;
 		_media.RefreshRequested += () =>
@@ -335,15 +347,15 @@ public partial class MainWindow : Window, IComponentConnector
 		Loaded += (object _, RoutedEventArgs _) =>
 		{
 			ApplyControlSettings();
-			SetupTray();
+			if(!LiveAcceptance.Requested)SetupTray();
 			SavePlacement();
 			_desktop.QueuePlacement();
 			StartFrameUpdates();
 			_mediaTimer.Start();
-			PollNow();
+			BackgroundTask.Observe(PollNow());
 			if (_settings.AutomaticUpdateChecks)
 			{
-				VisionUpdateService.Shared.CheckAsync();
+				BackgroundTask.Observe(VisionUpdateService.Shared.CheckAsync());
 			}
 		};
 		StateChanged += (object? _, EventArgs _) =>
@@ -353,14 +365,18 @@ public partial class MainWindow : Window, IComponentConnector
 				HideOverlay();
 			}
 		};
-		LocationChanged += (object? _, EventArgs _) =>
-		{
-			if (!_closing && IsLoaded)
-			{
-				SavePlacement();
-			}
-		};
-		Closing += OnClosing;
+		_placementSaveTimer.Tick += (_, _) => { _placementSaveTimer.Stop(); SavePlacement(); };
+        LocationChanged += (_, _) =>
+        {
+            if (!_closing && IsLoaded) { _placementSaveTimer.Stop(); _placementSaveTimer.Start(); }
+        };
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+		_dailyBackupTimer.Tick += (_,_) =>
+        {
+            if(_settings.AutomaticDailyBackup && !_closing) BackgroundTask.Observe(EnsureDailyBackupAsync());
+        };
+        _dailyBackupTimer.Start();
+        Closing += OnClosing;
 	}
 
 	private static bool PositionOnScreen(double x, double y)
@@ -372,7 +388,7 @@ public partial class MainWindow : Window, IComponentConnector
 	{
 		try
 		{
-			string processPath = Environment.ProcessPath;
+			string? processPath = Environment.ProcessPath;
 			_tray.Icon = ((processPath != null) ? System.Drawing.Icon.ExtractAssociatedIcon(processPath) : SystemIcons.Application);
 		}
 		catch
@@ -392,7 +408,7 @@ public partial class MainWindow : Window, IComponentConnector
 		Item("Mit Windows starten umschalten", ToggleAutoStart);
 		Item("Lyrics erneut suchen", () =>
 		{
-			ManualSearchAsync();
+			BackgroundTask.Observe(ManualSearchAsync());
 		});
 		Item("LRC-Datei importieren", ImportOwnLrc);
 		Item("Automatische Lyrics-Suche umschalten", ToggleLyricsAuto);
@@ -431,7 +447,7 @@ public partial class MainWindow : Window, IComponentConnector
 			if (++_devicePollCounter >= 35)
 			{
 				_devicePollCounter = 0;
-				string text = LyricsSyncSettings.DeviceKey();
+				string? text = LyricsSyncSettings.DeviceKey();
 				if (_deviceKey != text)
 				{
 					_deviceKey = text;
@@ -508,9 +524,9 @@ public partial class MainWindow : Window, IComponentConnector
 			CancellationToken token = _lyricsCancellation.Token;
 			if (_settings.AutoLyricsSearch || _lyricsService.Library.HasImport(_songKey))
 			{
-				LoadLyricsAsync(state, text, token);
+				BackgroundTask.Observe(LoadLyricsAsync(state, text, token));
 			}
-			AnalyzeColorsAsync(state.Cover, text, token);
+			BackgroundTask.Observe(AnalyzeColorsAsync(state.Cover, text, token));
 		}
 	}
 
@@ -575,23 +591,23 @@ public partial class MainWindow : Window, IComponentConnector
 					ShowUnavailableLyrics(lyricResult.Status);
 					if (lyricResult.Status != "Instrumentaltitel")
 					{
-						ScheduleLyricsRecoveryAsync(state, identity, token, lyricResult.Status);
+						BackgroundTask.Observe(ScheduleLyricsRecoveryAsync(state, identity, token, lyricResult.Status));
 					}
 				}
 				else if (lyricResult.Quality == "Plain" && _lyricsService.LastCacheHit && !force && _settings.AutoLyricsSearch)
 				{
-					RefreshCachedPlainAsync(state, identity, token);
+					BackgroundTask.Observe(RefreshCachedPlainAsync(state, identity, token));
 				}
 				return;
 			}
 			UpdateLyrics();
 			if (!lyricResult.Lines.Any((LyricLine line) =>
 			{
-				IReadOnlyList<LyricWord> words = line.Words;
+				IReadOnlyList<LyricWord>? words = line.Words;
 				return words != null && words.Count > 0;
 			}))
 			{
-				LyricResult lyricResult2 = await Task.Run(() => _lyricsService.TryUpgradeWordsAsync(state.Title, state.Artist, state.Album, state.Duration, token), token);
+				LyricResult? lyricResult2 = await Task.Run(() => _lyricsService.TryUpgradeWordsAsync(state.Title, state.Artist, state.Album, state.Duration, token), token);
 				if (lyricResult2 != null && !token.IsCancellationRequested && !_closing && _displayKey == identity)
 				{
 					_lyricResult = lyricResult2;
@@ -623,7 +639,7 @@ public partial class MainWindow : Window, IComponentConnector
 			}
 			if (_settings.AutoLyricsSearch)
 			{
-				ScheduleLyricsRecoveryAsync(state, identity, token, "Lyrics-Anbieter derzeit nicht erreichbar");
+				BackgroundTask.Observe(ScheduleLyricsRecoveryAsync(state, identity, token, "Lyrics-Anbieter derzeit nicht erreichbar"));
 			}
 		}
 	}
@@ -683,7 +699,7 @@ public partial class MainWindow : Window, IComponentConnector
 		try
 		{
 			_lyricsService.Library.ImportWords(_songKey, lyricsfile);
-			ManualSearchAsync();
+			BackgroundTask.Observe(ManualSearchAsync());
 			return true;
 		}
 		catch (Exception exception)
@@ -695,14 +711,14 @@ public partial class MainWindow : Window, IComponentConnector
 
 	internal void OpenLyricsEditor(Window? owner = null)
 	{
-		if (_closing || (object)_lastTrack == null || string.IsNullOrWhiteSpace(_songKey))
+		if (_closing || _lastTrack is null || string.IsNullOrWhiteSpace(_songKey))
 		{
 			return;
 		}
-		LyricsEditorWindow lyricsEditor = _lyricsEditor;
+		LyricsEditorWindow? lyricsEditor = _lyricsEditor;
 		if (lyricsEditor != null && lyricsEditor.IsLoaded)
 		{
-			_lyricsEditor.Activate();
+			lyricsEditor.Activate();
 			return;
 		}
 		_lyricsEditor = new LyricsEditorWindow(this, _songKey, _lyricResult);
@@ -720,8 +736,8 @@ public partial class MainWindow : Window, IComponentConnector
 	private void BackupCurrentUserLyrics(string key)
 	{
 		LyricsLibrary library = _lyricsService.Library;
-		string import = library.GetImport(key);
-		string importWords = library.GetImportWords(key);
+		string? import = library.GetImport(key);
+		string? importWords = library.GetImportWords(key);
 		if (string.IsNullOrWhiteSpace(import) && string.IsNullOrWhiteSpace(importWords))
 		{
 			return;
@@ -768,7 +784,7 @@ public partial class MainWindow : Window, IComponentConnector
 
 	internal bool SaveEditedLyrics(string key, string raw, string mode)
 	{
-		if (_closing || _songKey != key || (object)_lastTrack == null)
+		if (_closing || _songKey != key || _lastTrack is null)
 		{
 			return false;
 		}
@@ -777,8 +793,8 @@ public partial class MainWindow : Window, IComponentConnector
 			LyricsEditorDocument.Validate(raw, mode);
 			BackupCurrentUserLyrics(key);
 			LyricsLibrary library = _lyricsService.Library;
-			string import = library.GetImport(key);
-			string importWords = library.GetImportWords(key);
+			string? import = library.GetImport(key);
+			string? importWords = library.GetImportWords(key);
 			try
 			{
 				library.DeleteImport(key);
@@ -804,7 +820,7 @@ public partial class MainWindow : Window, IComponentConnector
 				}
 				throw;
 			}
-			ManualSearchAsync();
+			BackgroundTask.Observe(ManualSearchAsync());
 			return true;
 		}
 		catch (Exception exception)
@@ -824,7 +840,7 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			BackupCurrentUserLyrics(key);
 			_lyricsService.Library.DeleteImport(key);
-			ManualSearchAsync();
+			BackgroundTask.Observe(ManualSearchAsync());
 			return true;
 		}
 		catch (Exception exception)
@@ -840,14 +856,14 @@ public partial class MainWindow : Window, IComponentConnector
 		SavePlacement();
 		if (_settings.AutoLyricsSearch && _lines.Count == 0)
 		{
-			ManualSearchAsync();
+			BackgroundTask.Observe(ManualSearchAsync());
 		}
 	}
 
 	private async Task ManualSearchAsync()
 	{
-		TrackState lastTrack = _lastTrack;
-		if ((object)lastTrack != null && !lastTrack.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase))
+		TrackState? lastTrack = _lastTrack;
+		if (lastTrack is not null && !lastTrack.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase))
 		{
 			_lyricsCancellation?.Cancel();
 			_lyricsCancellation?.Dispose();
@@ -868,7 +884,7 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private void ImportOwnLrc()
 	{
-		if ((object)_lastTrack == null || string.IsNullOrEmpty(_songKey))
+		if (_lastTrack is null || string.IsNullOrEmpty(_songKey))
 		{
 			return;
 		}
@@ -877,7 +893,7 @@ public partial class MainWindow : Window, IComponentConnector
 			Microsoft.Win32.OpenFileDialog openFileDialog = new Microsoft.Win32.OpenFileDialog
 			{
 				Title = "Eigene synchronisierte LRC-Datei importieren",
-				Filter = "LRC oder TXT (*.lrc;*.txt)|*.lrc;*.txt|LRC (*.lrc)|*.lrc",
+				Filter = "Lyrics (*.lrc;*.txt;*.ttml)|*.lrc;*.txt;*.ttml|LRC (*.lrc)|*.lrc|TTML (*.ttml)|*.ttml",
 				CheckFileExists = true,
 				Multiselect = false
 			};
@@ -889,12 +905,19 @@ public partial class MainWindow : Window, IComponentConnector
 					throw new InvalidDataException("Datei ist leer oder größer als 200 KB.");
 				}
 				string text = File.ReadAllText(openFileDialog.FileName);
+                if(fileInfo.Extension.Equals(".ttml",StringComparison.OrdinalIgnoreCase))
+                {
+                    var result=LyricsEditorFiles.ImportTtml(text);
+                    if(!SaveEditedLyrics(_songKey,LyricsEditorDocument.Export(result),result.Quality))
+                        throw new IOException("TTML import failed.");
+                    return;
+                }
 				if (Path.GetExtension(openFileDialog.FileName).Equals(".lrc", StringComparison.OrdinalIgnoreCase) && LyricsService.ParseLrc(text).Count == 0)
 				{
 					throw new InvalidDataException("LRC-Datei enthält keine gültigen Zeitmarken.");
 				}
 				_lyricsService.Library.Import(_songKey, text);
-				ManualSearchAsync();
+				BackgroundTask.Observe(ManualSearchAsync());
 			}
 		}
 		catch (Exception exception)
@@ -907,14 +930,14 @@ public partial class MainWindow : Window, IComponentConnector
 	private void RemoveOwnLrc()
 	{
 		_lyricsService.Library.DeleteImport(_songKey);
-		ManualSearchAsync();
+		BackgroundTask.Observe(ManualSearchAsync());
 	}
 
 	private async Task SearchAlternativesAsync()
 	{
-		TrackState song = _lastTrack;
+		TrackState? song = _lastTrack;
 		CancellationToken token = _lyricsCancellation?.Token ?? CancellationToken.None;
-		if ((object)song == null || song.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase))
+		if (song is null || song.Title.Equals("CHARLI VISION", StringComparison.OrdinalIgnoreCase))
 		{
 			return;
 		}
@@ -938,8 +961,8 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private async Task ChooseLyricsAsync(int id)
 	{
-		TrackState track = _lastTrack;
-		if ((object)track == null || _lyricsCancellation == null)
+		TrackState? track = _lastTrack;
+		if (track is null || _lyricsCancellation == null)
 		{
 			return;
 		}
@@ -947,8 +970,8 @@ public partial class MainWindow : Window, IComponentConnector
 		CancellationToken token = _lyricsCancellation.Token;
 		try
 		{
-			LyricResult lyricResult = await Task.Run(() => _lyricsService.ChooseAlternativeAsync(id, track.Title, track.Artist, track.Album, track.Duration, token), token);
-			if ((object)lyricResult != null && !_closing && !token.IsCancellationRequested && !(identity != _displayKey))
+			LyricResult? lyricResult = await Task.Run(() => _lyricsService.ChooseAlternativeAsync(id, track.Title, track.Artist, track.Album, track.Duration, token), token);
+			if (lyricResult is not null && !_closing && !token.IsCancellationRequested && !(identity != _displayKey))
 			{
 				_lyricResult = lyricResult;
 				_plainLyrics = lyricResult.PlainText ?? "";
@@ -1145,7 +1168,15 @@ public partial class MainWindow : Window, IComponentConnector
 		ChromaticPaletteChanged?.Invoke(tokens);
 	}
 
-	private void ApplyTheme()
+	private string EffectiveLyricsColor => _settings.SmartBackgroundContrast && _settings.LyricsTextColor=="Auto" && !_settings.HighContrastLyrics ? _smartContrast.Mode : _settings.LyricsTextColor;
+    private BlackInkOptions EffectiveInk() => EffectiveLyricsColor switch
+    {
+        "White" => BlackInkOptions.WhiteOptions(_settings) with { Enabled=true },
+        "Black" => BlackInkOptions.BlackOptions(_settings) with { Enabled=true },
+        _ => BlackInkOptions.From(_settings)
+    };
+
+    private void ApplyTheme()
 	{
 		AlbumPalette palette = _chromatic.Tokens.Palette;
 		System.Windows.Media.Color accent = palette.Accent;
@@ -1154,10 +1185,10 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			_forceThemeRefresh = false;
 			_appliedPalette = palette;
-			System.Windows.Media.Color color = LyricsTextColorMode.Primary(_settings.LyricsTextColor, palette, _settings.HighContrastLyrics);
+			System.Windows.Media.Color color = LyricsTextColorMode.Primary(EffectiveLyricsColor, palette, _settings.HighContrastLyrics);
 			SolidColorBrush solidColorBrush = new SolidColorBrush(color);
 			solidColorBrush.Freeze();
-			System.Windows.Media.Color muted = LyricsTextColorMode.Secondary(_settings.LyricsTextColor, palette, _settings.HighContrastLyrics);
+			System.Windows.Media.Color muted = LyricsTextColorMode.Secondary(EffectiveLyricsColor, palette, _settings.HighContrastLyrics);
 			if (LyricsAtmosphere.Background is SolidColorBrush solidColorBrush2)
 			{
 				solidColorBrush2.Color = palette.Accent;
@@ -1167,8 +1198,8 @@ public partial class MainWindow : Window, IComponentConnector
 				solidColorBrush3.Color = palette.Secondary;
 			}
 			PlainLyricsText.Foreground = solidColorBrush;
-			_lyricMotion.ApplyTheme(LyricsTextColorMode.IsManual(_settings.LyricsTextColor) ? color : palette.Accent, color, muted);
-            _lyricMotion.ConfigureBlack(BlackInkOptions.From(_settings),palette.Accent);
+			_lyricMotion.ApplyTheme(LyricsTextColorMode.IsManual(EffectiveLyricsColor) ? color : palette.Accent, color, muted);
+            _lyricMotion.ConfigureBlack(EffectiveInk(),palette.Accent);
 		}
 	}
 
@@ -1244,6 +1275,11 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			_lastOcclusionProbe = totalSeconds;
 			_fullyOccluded = _desktop.IsFullyOccluded();
+            if (_settings.SmartBackgroundContrast && _settings.LyricsTextColor=="Auto" && !_settings.HighContrastLyrics && !_fullyOccluded)
+            {
+                if (_smartContrast.Sample(new WindowInteropHelper(this).Handle)) _forceThemeRefresh=true;
+            }
+            else if (_smartContrast.Reset()) _forceThemeRefresh=true;
             _fullscreenActive = _settings.GamingMode && DisplayProbe.FullscreenForeground();
             if (_settings.RenderProfile == "Adaptive")
                 _monitorHz = DisplayProbe.RefreshHz(new System.Windows.Interop.WindowInteropHelper(this).Handle);
@@ -1261,7 +1297,7 @@ public partial class MainWindow : Window, IComponentConnector
         TickChromatic(totalSeconds);
 		double dt = Math.Max(0.0, totalSeconds - _lastTime);
 		_lastTime = totalSeconds;
-		float[] array = _audio.Available && _playing ? _audioFrameLevels : null;
+		float[]? array = _audio.Available && _playing ? _audioFrameLevels : null;
         if (_decorationScheduler.ShouldUpdate(totalSeconds, plan.DecorationMs))
         {
             double decorationDt = _lastDecorationTime > 0 ? Math.Max(0, totalSeconds - _lastDecorationTime) : dt;
@@ -1316,7 +1352,7 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			string diagnostic = $"SpotifyPlaying={_playing}; LoopbackAvailable={_audio.Available}; Peak={array?.Max():F4}; AudioRms={_audio.LastRms:F5}; AudioGain={_audio.NormalizationGain:F1}; VinylRenderMs={Vinyl.LastRenderMs:F2}; GrooveCount={Vinyl.GrooveCount}; VinylQuality={Vinyl.Quality}; FullyOccluded={_fullyOccluded}; ClockValid={_media.Clock.Valid}; ClockSec={_media.Clock.Estimated()?.TotalSeconds:F2}; DurationSec={_media.Clock.Duration.TotalSeconds:F0}; LyricsCount={_lines.Count}; WordSyncedLines={Enumerable.Count(_lines, (LyricLine x) =>
 			{
-				IReadOnlyList<LyricWord> words = x.Words;
+				IReadOnlyList<LyricWord>? words = x.Words;
 				return words != null && words.Count > 0;
 			})}; ClockSampleAgeMs={_media.Clock.SampleAgeMs:F1}; ClockErrorMs={_media.Clock.LastErrorMs:F1}; PollMs={_media.LastPollMs:F1}; MetadataMs={_media.LastMetadataQueryMs:F1}; RecognizeMs={_media.LastRecognitionDelayMs:F1}; LyricsReadyMs={_lastLyricsReadyMs:F1}; LookupMs={_lyricsService.LastLookupMs:F1}; CacheHit={_lyricsService.LastCacheHit}; LyricsProvider={_lyricResult.Source}; LyricsQuality={_lyricResult.Quality}; ProviderRequests={_lyricsService.LastProviderAttempts}; LyricsOffsetMs={_syncSettings.EffectiveMs(_songKey, _deviceKey)}; TextVisible={TitleRegion.Visibility == Visibility.Visible}; ActualLyricsVisible={LyricsRendererVisible}; PlainChars={PlainLyricsText.Text.Length}; ActiveChars={_lyricMotion.ActiveText.Length}; LyricsStage={_lyricsPipelineState}; RetryAttempts={_lyricsRecoveryAttempts}; NextRetry={_lyricsNextRetryAt?.ToString("HH:mm:ss") ?? "none"}; Palette={Vinyl.CurrentPalette.Accent}; FPSIntervalMs={_targetFrameMs:F2}; FrameMeanMs={sample.MeanMs:F2}; FrameP95Ms={sample.P95Ms:F2}; FrameP99Ms={sample.P99Ms:F2}; FrameMaxMs={sample.MaxMs:F2}; FrameSampleCount={_framePacing.Count}; EstimatedFrameMisses={_framePacing.EstimatedMisses}";
             QueueDiagnostic(diagnostic);
@@ -1463,15 +1499,15 @@ public partial class MainWindow : Window, IComponentConnector
 		};
 		Add("▶  Wiedergabe / Pause", () =>
 		{
-			SafeMedia(_media.Toggle);
+			BackgroundTask.Observe(SafeMedia(_media.Toggle));
 		});
 		Add("⏭  Nächster Titel", () =>
 		{
-			SafeMedia(_media.Next);
+			BackgroundTask.Observe(SafeMedia(_media.Next));
 		});
 		Add("⏮  Vorheriger Titel", () =>
 		{
-			SafeMedia(_media.Previous);
+			BackgroundTask.Observe(SafeMedia(_media.Previous));
 		});
 		menu.Items.Add(new Separator());
 		Add("Lautstärke +", () =>
@@ -1514,11 +1550,11 @@ public partial class MainWindow : Window, IComponentConnector
 		}, _settings.PlainLyricsReader);
 		AddLyricsAction("Erneut im Internet suchen", () =>
 		{
-			ManualSearchAsync();
+			BackgroundTask.Observe(ManualSearchAsync());
 		});
 		AddLyricsAction("Alternative LRCLIB-Versionen suchen", () =>
 		{
-			SearchAlternativesAsync();
+			BackgroundTask.Observe(SearchAlternativesAsync());
 		});
 		AddLyricsAction("Eigene LRC/TXT-Datei importieren", ImportOwnLrc);
 		if (_lyricsService.Library.HasImport(_songKey))
@@ -1549,7 +1585,7 @@ public partial class MainWindow : Window, IComponentConnector
 				};
 				menuItem2.Click += (object _, RoutedEventArgs _) =>
 				{
-					ChooseLyricsAsync(id);
+					BackgroundTask.Observe(ChooseLyricsAsync(id));
 				};
 				menuItem.Items.Add(menuItem2);
 			}
@@ -1558,7 +1594,7 @@ public partial class MainWindow : Window, IComponentConnector
 				AddLyricsAction("Manuelle Auswahl zurücksetzen", () =>
 				{
 					_lyricsService.Library.RemoveSelection(_songKey);
-					ManualSearchAsync();
+					BackgroundTask.Observe(ManualSearchAsync());
 				});
 			}
 		}
@@ -1896,7 +1932,7 @@ public partial class MainWindow : Window, IComponentConnector
 		Vinyl.SmoothingFactor = _settings.AudioSmoothing;
 		_audio.Sensitivity = _settings.AudioSensitivity;
 		string selectedLyricsColor = LyricsTextColorMode.Normalize(_settings.LyricsTextColor);
-        _lyricMotion.ConfigureBlack(BlackInkOptions.From(_settings),_chromatic.Tokens.Palette.Accent);
+        _lyricMotion.ConfigureBlack(EffectiveInk(),_chromatic.Tokens.Palette.Accent);
 		if (_lastHighContrast != _settings.HighContrastLyrics || _lastLyricsTextColor != selectedLyricsColor)
 		{
 			_lastHighContrast = _settings.HighContrastLyrics;
@@ -1947,13 +1983,13 @@ public partial class MainWindow : Window, IComponentConnector
 		switch (action)
 		{
 		case VisionAction.PlayPause:
-			SafeMedia(_media.Toggle);
+			BackgroundTask.Observe(SafeMedia(_media.Toggle));
 			break;
 		case VisionAction.Next:
-			SafeMedia(_media.Next);
+			BackgroundTask.Observe(SafeMedia(_media.Next));
 			break;
 		case VisionAction.Previous:
-			SafeMedia(_media.Previous);
+			BackgroundTask.Observe(SafeMedia(_media.Previous));
 			break;
 		case VisionAction.VolumeUp:
 			if (!_media.ChangeSpotifyVolume(0.05f))
@@ -2007,12 +2043,20 @@ public partial class MainWindow : Window, IComponentConnector
 		}
 	}
 
-	internal string GetLiveDiagnostics()
+	internal LiveAcceptanceSample CaptureLiveAcceptanceSample()
+    {
+        var sample=_framePacing.GetSample();
+        return new LiveAcceptanceSample(_playing,IsVisible && IsActive && WindowState!=WindowState.Minimized,
+            _media.Clock.Valid,LyricsRendererVisible,_songKey,_lyricResult.Quality,
+            _media.Clock.LastErrorMs,sample.P95Ms,sample.P99Ms,sample.Samples,_measuredWorkMs);
+    }
+
+    internal string GetLiveDiagnostics()
 	{
 		FramePacingSample sample = _framePacing.GetSample();
 		using Process process = Process.GetCurrentProcess();
 		string value = ((sample.Samples >= 20) ? $"WPF-Update-Intervall: Ø {sample.MeanMs:F1} ms | P95 {sample.P95Ms:F1} ms | P99 {sample.P99Ms:F1} ms ({sample.Samples} Samples, geschätzte Budgetausfälle {sample.EstimatedMisses})" : "WPF-Framezeiten: nicht messbar – Overlay verdeckt, pausiert oder zu wenige Samples");
-		return $"Spotify: {(((object)_lastTrack == null) ? "keine Sitzung" : (_playing ? "Wiedergabe" : "Pause"))}\nPlayback-Clock: {(_media.Clock.Valid ? "gültig" : "nicht verfügbar")}, Abweichung {_media.Clock.LastErrorMs:F1} ms\nLyrics: {_lyricResult.Quality} · {_lyricResult.Source} · {_lines.Count} Zeilen\nAudio-Loopback: {(_audio.Available ? "aktiv" : "inaktiv")} · RMS {_audio.LastRms:F5}\nVinyl-Renderaufruf: {Vinyl.LastRenderMs:F3} ms · {Vinyl.Quality}\n{value}\nRAM: {(double)process.WorkingSet64 / 1048576.0:F1} MB · Monitore: {Screen.AllScreens.Length}\nZiel: {_settings.RenderProfile} / {_targetFrameMs:F2} ms | Dekoration: {_decorationBudgetMs:F2} ms | UI-Arbeit: {_measuredWorkMs:F2} ms\nGaming: {(_settings.GamingMode && _fullscreenActive ? "aktiv" : "inaktiv")}\nWPF-Zeiten sind keine GPU-Present-Zeitstempel.";
+		return $"Spotify: {((_lastTrack is null) ? "keine Sitzung" : (_playing ? "Wiedergabe" : "Pause"))}\nPlayback-Clock: {(_media.Clock.Valid ? "gültig" : "nicht verfügbar")}, Abweichung {_media.Clock.LastErrorMs:F1} ms\nLyrics: {_lyricResult.Quality} · {_lyricResult.Source} · {_lines.Count} Zeilen\nAudio-Loopback: {(_audio.Available ? "aktiv" : "inaktiv")} · RMS {_audio.LastRms:F5}\nVinyl-Renderaufruf: {Vinyl.LastRenderMs:F3} ms · {Vinyl.Quality}\n{value}\nRAM: {(double)process.WorkingSet64 / 1048576.0:F1} MB · Monitore: {Screen.AllScreens.Length}\nZiel: {_settings.RenderProfile} / {_targetFrameMs:F2} ms | Dekoration: {_decorationBudgetMs:F2} ms | UI-Arbeit: {_measuredWorkMs:F2} ms\nGaming: {(_settings.GamingMode && _fullscreenActive ? "aktiv" : "inaktiv")}\nWPF-Zeiten sind keine GPU-Present-Zeitstempel.";
 	}
 
 	internal int SyncOffset(string scope)
@@ -2097,12 +2141,12 @@ public partial class MainWindow : Window, IComponentConnector
 
 	internal void RescanLyrics()
 	{
-		ManualSearchAsync();
+		BackgroundTask.Observe(ManualSearchAsync());
 	}
 
 	internal void SearchLyricVersions()
 	{
-		SearchAlternativesAsync();
+		BackgroundTask.Observe(SearchAlternativesAsync());
 	}
 
 	internal void ImportLyrics()
@@ -2136,19 +2180,48 @@ public partial class MainWindow : Window, IComponentConnector
 	}
 
 	internal void MoveToMonitor(int index)
-	{
-		Screen[] allScreens = Screen.AllScreens;
-		if (index >= 0 && index < allScreens.Length)
-		{
-			Rectangle workingArea = allScreens[index].WorkingArea;
-			Left = (double)workingArea.Left + ((double)workingArea.Width - Width) / 2.0;
-			Top = (double)workingArea.Top + ((double)workingArea.Height - Height) / 2.0;
-			SavePlacement();
-			_desktop.QueuePlacement();
-		}
-	}
+    {
+        Screen[] screens=Screen.AllScreens;
+        if (index<0 || index>=screens.Length) return;
+        RememberMonitorPlacement();
+        var screen=screens[index];
+        var pos=_settings.MonitorPositions.GetValueOrDefault(screen.DeviceName) ?? new MonitorPlacement(.5,.5);
+        if (DesktopGeometry.Move(new WindowInteropHelper(this).Handle,screen,Width,Height,pos.X,pos.Y))
+        {
+            _placementSaveTimer.Stop(); _placementSaveTimer.Start();
+            _desktop.QueuePlacement();
+        }
+    }
 
-	internal void ShowOverlayFromSettings()
+    private void RememberMonitorPlacement()
+    {
+        nint hwnd=new WindowInteropHelper(this).Handle;
+        if (DesktopGeometry.Bounds(hwnd) is not Rectangle bounds || bounds.Width<=0 || bounds.Height<=0) return;
+        Screen screen=Screen.FromHandle(hwnd);
+        if (!DesktopGeometry.SufficientlyVisible(bounds,new[]{screen})) return;
+        var pos=DesktopGeometry.Relative(screen.WorkingArea,bounds);
+        _settings.MonitorPositions[screen.DeviceName]=new MonitorPlacement(pos.X,pos.Y);
+    }
+
+    private void OnDisplaySettingsChanged(object? sender,EventArgs e)
+    {
+        if(_closing || Dispatcher.HasShutdownStarted) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(() =>
+        {
+            if(_closing) return;
+            var screens=Screen.AllScreens;
+            nint hwnd=new WindowInteropHelper(this).Handle;
+            if (screens.Length>0 && DesktopGeometry.Bounds(hwnd) is Rectangle bounds && !DesktopGeometry.SufficientlyVisible(bounds,screens))
+            {
+                var screen=Screen.PrimaryScreen ?? screens[0];
+                var pos=_settings.MonitorPositions.GetValueOrDefault(screen.DeviceName) ?? new MonitorPlacement(.5,.5);
+                DesktopGeometry.Move(hwnd,screen,Width,Height,pos.X,pos.Y);
+            }
+            _desktop.QueuePlacement();
+        }));
+    }
+
+    internal void ShowOverlayFromSettings()
 	{
 		ShowOverlay();
 	}
@@ -2226,7 +2299,7 @@ public partial class MainWindow : Window, IComponentConnector
 			using RegistryKey registryKey = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 			if (!_settings.AutoStart)
 			{
-				string processPath = Environment.ProcessPath;
+				string? processPath = Environment.ProcessPath;
 				if (string.IsNullOrWhiteSpace(processPath) || !processPath.EndsWith("CharliVision.exe", StringComparison.OrdinalIgnoreCase))
 				{
 					return;
@@ -2275,15 +2348,36 @@ public partial class MainWindow : Window, IComponentConnector
 	{
 		if (!_closing)
 		{
-			_settings.Left = Left;
+			RememberMonitorPlacement();
+            _settings.Left = Left;
 			_settings.Top = Top;
 			SettingsStore.Save(_settings);
 		}
 	}
 
-	private void OnClosing(object? sender, CancelEventArgs e)
+	private async Task EnsureDailyBackupAsync()
+    {
+        if(Interlocked.CompareExchange(ref _dailyBackupRunning,1,0)!=0)return;
+        try
+        {
+            var token=_dailyBackupCancellation.Token;
+            await Task.Run(() =>
+            {
+                if(VisionDataBackup.IsDailyBackupDue(SettingsStore.DirectoryPath,DateTime.UtcNow))
+                    VisionDataBackup.Create(SettingsStore.DirectoryPath,token);
+            },token);
+        }
+        finally { Interlocked.Exchange(ref _dailyBackupRunning,0); }
+    }
+
+    private void OnClosing(object? sender, CancelEventArgs e)
 	{
 		_closing = true;
+        _placementSaveTimer.Stop();
+        _dailyBackupTimer.Stop(); _dailyBackupCancellation.Cancel();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        _chromatic.Changed -= OnChromaticChanged;
+        RememberMonitorPlacement();
 		_settings.Left = Left;
 		_settings.Top = Top;
 		SettingsStore.Save(_settings);

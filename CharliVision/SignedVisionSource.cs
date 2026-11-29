@@ -43,7 +43,7 @@ internal sealed class SignedVisionSource : IUpdateSource
 
 	internal static string StableReleaseBase(string? tag)
 	{
-		if (tag == null || !tag.StartsWith("v", StringComparison.Ordinal) || !Version.TryParse(tag.Substring(1), out Version result) || result.Build < 0 || result.Revision != -1 || tag != "v" + result.ToString(3))
+		if (tag == null || !tag.StartsWith("v", StringComparison.Ordinal) || !Version.TryParse(tag.Substring(1), out Version? result) || result.Build < 0 || result.Revision != -1 || tag != "v" + result.ToString(3))
 		{
 			throw new InvalidDataException("Invalid stable release tag.");
 		}
@@ -53,7 +53,7 @@ internal sealed class SignedVisionSource : IUpdateSource
 	internal static string StableRedirectTag(Uri? location)
 	{
 		Uri baseUri = new Uri("https://github.com/yousefayat732-prog/Charli-Vision/releases/latest");
-		if ((object)location == null)
+		if (location is null)
 		{
 			throw new InvalidDataException("Missing stable release redirect.");
 		}
@@ -181,7 +181,7 @@ internal sealed class SignedVisionSource : IUpdateSource
 			throw new InvalidDataException("Unbekannte App oder Update-Kanal.");
 		}
 		_inner = null;
-		Exception last = null;
+		Exception? last = null;
 		for (int attempt = 0; attempt < 3; attempt++)
 		{
 			try

@@ -101,7 +101,7 @@ public sealed class HotkeyManager : IDisposable
 
 	public string Binding(VisionAction action)
 	{
-		if (_settings.Hotkeys.TryGetValue(action.ToString(), out string value))
+		if (_settings.Hotkeys.TryGetValue(action.ToString(), out string? value))
 		{
 			return value ?? "";
 		}
@@ -256,7 +256,7 @@ public sealed class HotkeyManager : IDisposable
 
 	public bool Configure(VisionAction action, string binding, out string status)
 	{
-		string text = Validate(action, binding);
+		string? text = Validate(action, binding);
 		if (text != null)
 		{
 			status = text;
@@ -353,7 +353,7 @@ public sealed class HotkeyManager : IDisposable
 
 	public void ProcessFocusedKey(Key key, ModifierKeys modifiers)
 	{
-		string text = FromKey(key, modifiers);
+		string? text = FromKey(key, modifiers);
 		if (text == null)
 		{
 			return;

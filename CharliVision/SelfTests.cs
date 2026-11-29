@@ -56,6 +56,88 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("INFINITY: optional daily backup is due only after its retention interval", () =>
+        {
+            string root=Path.Combine(Path.GetTempPath(),"vision-daily-backup-"+Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(root);
+                if(!VisionDataBackup.IsDailyBackupDue(root,DateTime.UtcNow))return false;
+                File.WriteAllText(Path.Combine(root,"settings.json"),"{}");
+                string file=VisionDataBackup.Create(root);
+                if(VisionDataBackup.IsDailyBackupDue(root,DateTime.UtcNow))return false;
+                File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddDays(-2));
+                return VisionDataBackup.IsDailyBackupDue(root,DateTime.UtcNow);
+            }
+            finally {if(Directory.Exists(root))Directory.Delete(root,true);}
+        });
+        Check("INFINITY: TTML word timestamps and unsaved editor draft roundtrip", () =>
+        {
+            string root=Path.Combine(Path.GetTempPath(),"vision-draft-"+Guid.NewGuid().ToString("N"));
+            string key=new string('A',24);
+            try
+            {
+                var r=new LyricResult(new[] {new LyricLine(TimeSpan.FromSeconds(1),"test cue",new[]{
+                    new LyricWord(TimeSpan.FromSeconds(1),TimeSpan.FromSeconds(1.4),"test "),
+                    new LyricWord(TimeSpan.FromSeconds(1.4),TimeSpan.FromSeconds(2),"cue")})},"",true,"Local","Word");
+                var xml=LyricsEditorFiles.ExportTtml(r);
+                var imported=LyricsEditorFiles.ImportTtml(xml);
+                if(imported.Lines[0].Words?[1].End!=TimeSpan.FromSeconds(2))return false;
+                LyricsEditorFiles.SaveDraft(root,key,"Word",LyricsEditorDocument.Export(imported));
+                if(LyricsEditorFiles.LoadDraft(root,key)?.Mode!="Word")return false;
+                LyricsEditorFiles.ClearDraft(root,key);
+                return LyricsEditorFiles.LoadDraft(root,key)==null;
+            }
+            finally {if(Directory.Exists(root))Directory.Delete(root,true);}
+        });
+        Check("INFINITY: Smart Contrast requires stable desktop luminance and avoids threshold flicker", () =>
+        {
+            var c=new SmartDesktopContrast();
+            if(c.Observe(.9) || c.Observe(.9) || !c.Observe(.9) || c.Mode!="Black")return false;
+            for(int i=0;i<10;i++)if(c.Observe(.36))return false;
+            if(c.Observe(.05) || c.Observe(.05) || !c.Observe(.05) || c.Mode!="White")return false;
+            return c.Reset() && c.Mode=="Auto" && SmartDesktopContrast.Luminance(0)==0 && Math.Abs(SmartDesktopContrast.Luminance(0xffffff)-1)<.00001;
+        });
+        Check("INFINITY: multi-monitor placement preserves relative position with negative coordinates", () =>
+        {
+            var area=new System.Drawing.Rectangle(-1920,0,1920,1040);
+            var bounds=DesktopGeometry.Fit(area,980,380,.25,.75);
+            var pos=DesktopGeometry.Relative(area,bounds);
+            var other=DesktopGeometry.Fit(new System.Drawing.Rectangle(0,0,2560,1400),1470,570,pos.X,pos.Y);
+            return bounds.Left==-1685 && bounds.Top==495 && Math.Abs(pos.X-.25)<.001 &&
+                Math.Abs(pos.Y-.75)<.001 && other.Left>=0 && other.Right<=2560 && other.Bottom<=1400;
+        });
+        Check("INFINITY: audio band attack and release are bounded, time-based and continuous", () =>
+        {
+            float attack=AudioEngine.SmoothBand(0,1,.025);
+            float release=AudioEngine.SmoothBand(1,0,.025);
+            float first=AudioEngine.SmoothBand(0,1,.01);
+            float second=AudioEngine.SmoothBand(first,1,.015);
+            return attack>.5f && attack<1 && release>.5f && release<1 &&
+                Math.Abs(attack-second)<.00001 && AudioEngine.SmoothBand(float.NaN,double.NaN,.1)==0 &&
+                AudioEngine.SmoothBand(1,0,.13)<release;
+        });
+        Check("INFINITY: named profiles roundtrip, rename, duplicate, import and export without changing private settings", () =>
+        {
+            string root=Path.Combine(Path.GetTempPath(),"vision-named-profile-"+Guid.NewGuid().ToString("N"));
+            try
+            {
+                var s=new AppSettings { RenderProfile="High Refresh", WhiteInkAccent=.91, LyricsSpacing=22, Left=77, AutoStart=true };
+                NamedVisionProfiles.Create(root,"Original",s);
+                NamedVisionProfiles.Duplicate(root,"Original","Copy");
+                NamedVisionProfiles.Rename(root,"Copy","Renamed");
+                string exported=Path.Combine(root,"export.json");
+                NamedVisionProfiles.Export(root,"Renamed",exported);
+                NamedVisionProfiles.Import(root,exported,"Imported");
+                s.Left=99; s.AutoStart=false; s.WhiteInkAccent=.1;
+                NamedVisionProfiles.Load(root,"Imported",s);
+                if(s.Left!=99 || s.AutoStart || s.WhiteInkAccent!=.91 || s.LyricsSpacing!=22 || NamedVisionProfiles.List(root).Length!=3) return false;
+                try { NamedVisionProfiles.Create(root,"../escape",s); return false; } catch(ArgumentException) { }
+                NamedVisionProfiles.ResetAppearance(s);
+                return s.Left==99 && !s.AutoStart && s.WhiteInkAccent==.8;
+            }
+            finally { if(Directory.Exists(root)) Directory.Delete(root,true); }
+        });
         Check("INFINITY: stable update supersedes matching release candidate but preview never enters stable channel", () =>
             VisionUpdateService.IsNewer("3.0.0-rc.1","3.0.0") &&
             !VisionUpdateService.IsNewer("3.0.0","3.0.0-rc.1") &&
@@ -253,7 +335,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			IReadOnlyList<LyricLine> readOnlyList3 = LyricsService.ParseLrc("[00:01.00]<00:01.10>Hello <00:01.60>future");
 			if (readOnlyList3.Count == 1 && !(readOnlyList3[0].Text != "Hello future"))
 			{
-				IReadOnlyList<LyricWord> words = readOnlyList3[0].Words;
+				IReadOnlyList<LyricWord>? words = readOnlyList3[0].Words;
 				if (words != null && words.Count == 2)
 				{
 					KaraokeWords karaokeWords = new KaraokeWords(new WrapPanel());
@@ -300,7 +382,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 					int result3;
 					if (result2.Quality == "Word" && result2.Synchronized)
 					{
-						IReadOnlyList<LyricWord> words = result2.Lines[0].Words;
+						IReadOnlyList<LyricWord>? words = result2.Lines[0].Words;
 						result3 = ((words != null && words.Count == 2) ? 1 : 0);
 					}
 					else
@@ -342,13 +424,13 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 					new LyricLine(TimeSpan.FromSeconds(3L), "Test cue")
 				}, "valid", Synchronized: true, "LRCLIB", "Line");
 				persistentLyricsCache.Write(key, lyricResult);
-				LyricResult lyricResult2 = new PersistentLyricsCache(text).Read(key);
+				LyricResult? lyricResult2 = new PersistentLyricsCache(text).Read(key);
 				persistentLyricsCache.Write(key, LyricResult.Unavailable("temporary failure"));
 				persistentLyricsCache.Write(key, lyricResult with
 				{
 					Source = "LRCLIB (ähnliche Version)"
 				});
-				return (object)lyricResult2 != null && lyricResult2.Lines.Count == 1 && lyricResult2.Lines[0].Text == "Test cue" && persistentLyricsCache.Read(key)?.Source == "LRCLIB" && persistentLyricsCache.Read("../outside") == null && persistentLyricsCache.Read(LyricsService.SongKey("Other", "Test Artist", "Test Album", TimeSpan.FromSeconds(180L))) == null;
+				return lyricResult2 is not null && lyricResult2.Lines.Count == 1 && lyricResult2.Lines[0].Text == "Test cue" && persistentLyricsCache.Read(key)?.Source == "LRCLIB" && persistentLyricsCache.Read("../outside") == null && persistentLyricsCache.Read(LyricsService.SongKey("Other", "Test Artist", "Test Album", TimeSpan.FromSeconds(180L))) == null;
 			}
 			finally
 			{
@@ -474,8 +556,8 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			}
 			karaokeWords.Update(TimeSpan.FromSeconds(2L));
 			TextBlock textBlock = (TextBlock)wrapPanel.Children[0];
-			DropShadowEffect dropShadowEffect = textBlock.Effect as DropShadowEffect;
-			LinearGradientBrush linearGradientBrush = textBlock.Foreground as LinearGradientBrush;
+			DropShadowEffect? dropShadowEffect = textBlock.Effect as DropShadowEffect;
+			LinearGradientBrush? linearGradientBrush = textBlock.Foreground as LinearGradientBrush;
 			return textBlock.Background == null && dropShadowEffect != null && dropShadowEffect.Opacity <= 0.28 && dropShadowEffect.BlurRadius < 4.0 && linearGradientBrush != null && linearGradientBrush.GradientStops[2].Offset - linearGradientBrush.GradientStops[1].Offset >= 0.17;
 		});
 		Check("V5: subtitle timing remains source-based, not visual animation", () =>
@@ -514,7 +596,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		{
 			if (timedWords.Count == 1)
 			{
-				IReadOnlyList<LyricWord> words = timedWords[0].Words;
+				IReadOnlyList<LyricWord>? words = timedWords[0].Words;
 				if (words != null && words.Count == 2 && words[0].Start == TimeSpan.FromMilliseconds(1200L))
 				{
 					return words[0].End == TimeSpan.FromMilliseconds(1800L);
@@ -566,12 +648,12 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			KaraokeWords karaokeWords = new KaraokeWords(new WrapPanel());
 			FieldInfo? field = typeof(KaraokeWords).GetField("_pending", BindingFlags.Instance | BindingFlags.NonPublic);
 			karaokeWords.ApplyTheme(red);
-			object obj = field?.GetValue(karaokeWords);
+			object? obj = field?.GetValue(karaokeWords);
 			karaokeWords.ApplyTheme(red);
-			object obj2 = field?.GetValue(karaokeWords);
+			object? obj2 = field?.GetValue(karaokeWords);
 			karaokeWords.HighContrast = true;
 			karaokeWords.ApplyTheme(red);
-			object obj3 = field?.GetValue(karaokeWords);
+			object? obj3 = field?.GetValue(karaokeWords);
 			karaokeWords.ApplyTheme(blue);
 			return obj is SolidColorBrush && obj == obj2 && obj != obj3 && obj3 is SolidColorBrush solidColorBrush && solidColorBrush.IsFrozen;
 		});
@@ -624,7 +706,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			{
 				TimeSpan? timeSpan = precisionPlaybackClock.Estimated(num3 + frequency + frequency / 10);
 				TimeSpan timeSpan2 = TimeSpan.FromSeconds(11L);
-				if (timeSpan.HasValue && timeSpan.GetValueOrDefault() > timeSpan2 && Math.Abs(precisionPlaybackClock.Estimated(num3 + 2 * frequency).Value.TotalSeconds - 11.85) < 0.001)
+				if (timeSpan.HasValue && timeSpan.GetValueOrDefault() > timeSpan2 && Math.Abs((precisionPlaybackClock.Estimated(num3 + 2 * frequency) ?? throw new InvalidOperationException("Missing clock sample")).TotalSeconds - 11.85) < 0.001)
 				{
 					num4 = ((precisionPlaybackClock.PositionRevision == positionRevision) ? 1 : 0);
 					goto IL_0126;
@@ -892,10 +974,10 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			}, "own", Synchronized: true, "Test", "Word")), "Word");
 			if (lyricResult.Lines.Count == 1)
 			{
-				IReadOnlyList<LyricWord> words = lyricResult.Lines[0].Words;
+				IReadOnlyList<LyricWord>? words = lyricResult.Lines[0].Words;
 				if (words != null && words.Count == 2)
 				{
-					return lyricResult.Lines[0].Words[1].End == TimeSpan.FromMilliseconds(2390L);
+					return lyricResult.Lines[0].Words?[1].End == TimeSpan.FromMilliseconds(2390L);
 				}
 			}
 			return false;
@@ -964,9 +1046,9 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			LyricsEditorWindow obj = new LyricsEditorWindow(host, "0123456789ABCDEF01234567", result2);
 			typeof(LyricsEditorWindow).GetMethod("LoadPreview", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(obj, null);
 			FieldInfo? field = typeof(LyricsEditorWindow).GetField("_karaoke", BindingFlags.Instance | BindingFlags.NonPublic);
-			FieldInfo field2 = typeof(LyricsEditorWindow).GetField("_seek", BindingFlags.Instance | BindingFlags.NonPublic);
-			KaraokeWords karaokeWords = field?.GetValue(obj) as KaraokeWords;
-			Slider slider = field2?.GetValue(obj) as Slider;
+			FieldInfo? field2 = typeof(LyricsEditorWindow).GetField("_seek", BindingFlags.Instance | BindingFlags.NonPublic);
+			KaraokeWords? karaokeWords = field?.GetValue(obj) as KaraokeWords;
+			Slider? slider = field2?.GetValue(obj) as Slider;
 			if (karaokeWords == null || slider == null || karaokeWords.CurrentWordIndex != 0)
 			{
 				return false;
@@ -1200,8 +1282,8 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		{
 			StubLyricsHttp stubLyricsHttp = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				string absolutePath = req.RequestUri.AbsolutePath;
-				string query = req.RequestUri.Query;
+				string absolutePath = (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath;
+				string query = (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).Query;
 				if (absolutePath == "/api/get")
 				{
 					return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
@@ -1238,8 +1320,8 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			});
 			StubLyricsHttp stubLyricsHttp = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				string absolutePath = req.RequestUri.AbsolutePath;
-				string query = req.RequestUri.Query;
+				string absolutePath = (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath;
+				string query = (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).Query;
 				if (absolutePath == "/api/get")
 				{
 					return Task.FromResult(StubLyricsHttp.Json("{\"trackName\":\"Upgrade Original\",\"artistName\":\"Own Artist\",\"duration\":200,\"syncedLyrics\":\"[00:01.20]Hello future\"}"));
@@ -1250,7 +1332,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			try
 			{
 				LyricResult result2 = Task.Run(() => service.GetAsync("Upgrade Original", "Own Artist", "Album", TimeSpan.FromSeconds(200L), CancellationToken.None)).GetAwaiter().GetResult();
-				LyricResult result3 = Task.Run(() => service.TryUpgradeWordsAsync("Upgrade Original", "Own Artist", "Album", TimeSpan.FromSeconds(200L), CancellationToken.None)).GetAwaiter().GetResult();
+				LyricResult? result3 = Task.Run(() => service.TryUpgradeWordsAsync("Upgrade Original", "Own Artist", "Album", TimeSpan.FromSeconds(200L), CancellationToken.None)).GetAwaiter().GetResult();
 				KaraokeWords karaokeWords = new KaraokeWords(new WrapPanel());
 				if (result2.Quality != "Line" || result3?.Quality != "Word" || !karaokeWords.Setup(result3.Lines[0]))
 				{
@@ -1271,11 +1353,11 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		{
 			StubLyricsHttp transport = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				if (req.RequestUri.AbsolutePath == "/api/search" && req.RequestUri.Query.Contains("q=", StringComparison.Ordinal))
+				if ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath == "/api/search" && (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).Query.Contains("q=", StringComparison.Ordinal))
 				{
 					return Task.FromResult(StubLyricsHttp.Json("[{\"id\":44,\"trackName\":\"Safe Song (Live)\",\"artistName\":\"Own Artist\",\"duration\":184,\"syncedLyrics\":\"[00:01.00]Unrelated version\"}]"));
 				}
-				return (req.RequestUri.AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json("[]")) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+				return ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json("[]")) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
 			});
 			LyricsService service = new LyricsService(transport);
 			try
@@ -1296,12 +1378,12 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			string lyricsfile = JsonSerializer.Serialize(originalYaml);
 			StubLyricsHttp stubLyricsHttp = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				string absolutePath = req.RequestUri.AbsolutePath;
+				string absolutePath = (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath;
 				if (absolutePath == "/api/get")
 				{
 					return Task.FromResult(StubLyricsHttp.Json("{\"trackName\":\"Plain Upgrade\",\"artistName\":\"Own Artist\",\"duration\":200,\"plainLyrics\":\"Hello future\"}"));
 				}
-				return (absolutePath == "/api/search" && req.RequestUri.Query.Contains("q=", StringComparison.Ordinal)) ? Task.FromResult(StubLyricsHttp.Json("[{\"id\":555,\"trackName\":\"Plain Upgrade\",\"artistName\":\"Own Artist\",\"duration\":200,\"hasWordSync\":true,\"lyricsfile\":" + lyricsfile + "}]")) : Task.FromResult(StubLyricsHttp.Json("[]"));
+				return (absolutePath == "/api/search" && (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).Query.Contains("q=", StringComparison.Ordinal)) ? Task.FromResult(StubLyricsHttp.Json("[{\"id\":555,\"trackName\":\"Plain Upgrade\",\"artistName\":\"Own Artist\",\"duration\":200,\"hasWordSync\":true,\"lyricsfile\":" + lyricsfile + "}]")) : Task.FromResult(StubLyricsHttp.Json("[]"));
 			});
 			LyricsService service = new LyricsService(stubLyricsHttp);
 			try
@@ -1310,7 +1392,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 				int result3;
 				if (result2.Quality == "Word" && result2.Lines.Count == 1)
 				{
-					IReadOnlyList<LyricWord> words = result2.Lines[0].Words;
+					IReadOnlyList<LyricWord>? words = result2.Lines[0].Words;
 					if (words != null && words.Count == 2)
 					{
 						result3 = ((stubLyricsHttp.Calls == 3) ? 1 : 0);
@@ -1333,7 +1415,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		Check("V10: known different recording is rejected, even for plain text", () =>
 		{
 			string entries = "[{\"id\":801,\"trackName\":\"November\",\"artistName\":\"JM7\",\"duration\":202,\"plainLyrics\":\"A sample original verse\",\"syncedLyrics\":\"[00:08.00]A sample original verse\"}]";
-			StubLyricsHttp transport = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) => (req.RequestUri.AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json(entries)) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+			StubLyricsHttp transport = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) => ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json(entries)) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
 			LyricsService service = new LyricsService(transport);
 			try
 			{
@@ -1350,7 +1432,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		});
 		Check("Universal: large duration mismatch is rejected even as plain", () =>
 		{
-			StubLyricsHttp transport = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) => (req.RequestUri.AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json("[{\"id\":802,\"trackName\":\"November\",\"artistName\":\"JM7\",\"duration\":258,\"plainLyrics\":\"Unrelated recording\"}]")) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+			StubLyricsHttp transport = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) => ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json("[{\"id\":802,\"trackName\":\"November\",\"artistName\":\"JM7\",\"duration\":258,\"plainLyrics\":\"Unrelated recording\"}]")) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
 			LyricsService service = new LyricsService(transport);
 			try
 			{
@@ -1370,7 +1452,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			IReadOnlyList<LyricLine> readOnlyList3 = BetterLyricsTtml.Parse("<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p begin=\"1.200\" end=\"3.000\"><span begin=\"1.200\" end=\"2.000\">Hello </span><span begin=\"2.000\" end=\"3.000\">future</span></p></div></body></tt>", TimeSpan.FromSeconds(20L));
 			if (readOnlyList3.Count == 1 && readOnlyList3[0].Text == "Hello future")
 			{
-				IReadOnlyList<LyricWord> words = readOnlyList3[0].Words;
+				IReadOnlyList<LyricWord>? words = readOnlyList3[0].Words;
 				if (words != null && words.Count == 2 && words[0].Start == TimeSpan.FromMilliseconds(1200L) && words[0].End == TimeSpan.FromSeconds(2L))
 				{
 					return words[1].End == TimeSpan.FromSeconds(3L);
@@ -1384,7 +1466,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			int cacheRequests = 0;
 			StubLyricsHttp transport = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				if (req.RequestUri.Host == "api.betterlyrics.org")
+				if ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).Host == "api.betterlyrics.org")
 				{
 					cacheRequests++;
 					if (req.Headers.Contains("X-API-Key"))
@@ -1397,7 +1479,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 						score = 0.96
 					})));
 				}
-				return (req.RequestUri.AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json("[]")) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+				return ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json("[]")) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
 			});
 			LyricsService service = new LyricsService(transport);
 			try
@@ -1406,7 +1488,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 				int result3;
 				if (result2.Quality == "Word" && result2.Synchronized && result2.Lines.Count == 1)
 				{
-					IReadOnlyList<LyricWord> words = result2.Lines[0].Words;
+					IReadOnlyList<LyricWord>? words = result2.Lines[0].Words;
 					if (words != null && words.Count == 1)
 					{
 						result3 = ((cacheRequests == 1) ? 1 : 0);
@@ -1431,12 +1513,12 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			int cacheRequests = 0;
 			StubLyricsHttp transport = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				if (req.RequestUri.Host == "api.betterlyrics.org")
+				if ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).Host == "api.betterlyrics.org")
 				{
 					cacheRequests++;
 					return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
 				}
-				return (req.RequestUri.AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json("[]")) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+				return ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath == "/api/search") ? Task.FromResult(StubLyricsHttp.Json("[]")) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
 			});
 			LyricsService service = new LyricsService(transport);
 			try
@@ -1456,7 +1538,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		{
 			StubLyricsHttp stubLyricsHttp = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				string absolutePath = req.RequestUri.AbsolutePath;
+				string absolutePath = (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath;
 				if (absolutePath.StartsWith("/suggest/", StringComparison.Ordinal))
 				{
 					return Task.FromResult(StubLyricsHttp.Json("{\"data\":[{\"title\":\"Simple-Song\",\"duration\":180,\"artist\":{\"name\":\"Sample-Artist\"}}]}"));
@@ -1490,7 +1572,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			int invalidFetches = 0;
 			StubLyricsHttp stubLyricsHttp = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				string absolutePath = req.RequestUri.AbsolutePath;
+				string absolutePath = (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath;
 				if (absolutePath.StartsWith("/suggest/", StringComparison.Ordinal))
 				{
 					return Task.FromResult(StubLyricsHttp.Json("{\"data\":[{\"title\":\"Simple Song (Live)\",\"duration\":180,\"artist\":{\"name\":\"Sample Artist\"}},{\"title\":\"Simple-Song\",\"duration\":230,\"artist\":{\"name\":\"Sample-Artist\"}}]}"));
@@ -1547,8 +1629,8 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		{
 			StubLyricsHttp stubLyricsHttp = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				string absolutePath = req.RequestUri.AbsolutePath;
-				if (req.RequestUri.Host == "api.lyrics.ovh")
+				string absolutePath = (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath;
+				if ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).Host == "api.lyrics.ovh")
 				{
 					return Task.FromResult(StubLyricsHttp.Json("{\"lyrics\":\"Original sample stanza\"}"));
 				}
@@ -1589,7 +1671,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		});
 		Check("Lyrics unavailable search uses short-term negative cache", () =>
 		{
-			StubLyricsHttp stubLyricsHttp = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) => req.RequestUri.AbsolutePath.Contains("/search") ? Task.FromResult(StubLyricsHttp.Json("[]")) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+			StubLyricsHttp stubLyricsHttp = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) => (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath.Contains("/search") ? Task.FromResult(StubLyricsHttp.Json("[]")) : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
 			LyricsService service = new LyricsService(stubLyricsHttp);
 			try
 			{
@@ -1610,7 +1692,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		{
 			StubLyricsHttp stubLyricsHttp = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				if (req.RequestUri.Host == "lrclib.net")
+				if ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).Host == "lrclib.net")
 				{
 					HttpResponseMessage httpResponseMessage2 = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
 					httpResponseMessage2.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(60L));
@@ -1676,7 +1758,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 				LyricsLibrary library = new LyricsLibrary(text);
 				StubLyricsHttp transport = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 				{
-					string absolutePath = req.RequestUri.AbsolutePath;
+					string absolutePath = (req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).AbsolutePath;
 					if (absolutePath == "/api/get")
 					{
 						return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
@@ -1687,9 +1769,9 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 				try
 				{
 					LyricResult result2 = Task.Run(() => service.GetAsync("Original Choice", "Test Singer", "Album", TimeSpan.FromSeconds(183L), CancellationToken.None)).GetAwaiter().GetResult();
-					LyricResult result3 = Task.Run(() => service.ChooseAlternativeAsync(102, "Original Choice", "Test Singer", "Album", TimeSpan.FromSeconds(183L), CancellationToken.None)).GetAwaiter().GetResult();
+					LyricResult? result3 = Task.Run(() => service.ChooseAlternativeAsync(102, "Original Choice", "Test Singer", "Album", TimeSpan.FromSeconds(183L), CancellationToken.None)).GetAwaiter().GetResult();
 					LyricsLibrary lyricsLibrary = new LyricsLibrary(text);
-					return result2.Synchronized && (object)result3 != null && result3.Synchronized && service.Alternatives(LyricsService.SongKey("Original Choice", "Test Singer", "Album", TimeSpan.FromSeconds(183L))).Count == 2 && lyricsLibrary.SelectedId(LyricsService.SongKey("Original Choice", "Test Singer", "Album", TimeSpan.FromSeconds(183L))) == 102;
+					return result2.Synchronized && result3 is not null && result3.Synchronized && service.Alternatives(LyricsService.SongKey("Original Choice", "Test Singer", "Album", TimeSpan.FromSeconds(183L))).Count == 2 && lyricsLibrary.SelectedId(LyricsService.SongKey("Original Choice", "Test Singer", "Album", TimeSpan.FromSeconds(183L))) == 102;
 				}
 				finally
 				{
@@ -1713,7 +1795,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			int plain = 0;
 			StubLyricsHttp transport = new StubLyricsHttp((HttpRequestMessage req, CancellationToken ct) =>
 			{
-				if (req.RequestUri.Host == "lrclib.net")
+				if ((req.RequestUri ?? throw new InvalidOperationException("Missing request URI")).Host == "lrclib.net")
 				{
 					Interlocked.Increment(ref lrclib);
 					HttpResponseMessage httpResponseMessage2 = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
@@ -1759,7 +1841,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			{
 			});
 			SettingsWindow settingsWindow = new SettingsWindow(host, new AppSettings(), hotkeys);
-			MethodInfo method = typeof(SettingsWindow).GetMethod("Select", BindingFlags.Instance | BindingFlags.NonPublic);
+			MethodInfo? method = typeof(SettingsWindow).GetMethod("Select", BindingFlags.Instance | BindingFlags.NonPublic);
 			bool flag = true;
 			string[] array = new string[6] { "Playback", "Lyrics", "Layout", "Design", "Keys", "App" };
 			foreach (string text in array)
@@ -1926,7 +2008,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		});
 		Check("V3 completion: saved manual and adaptive vinyl settings round-trip", () =>
 		{
-			AppSettings appSettings = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings
+			AppSettings? appSettings = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings
 			{
 				RenderProfile = "Smooth",
 				VinylBaseRpm = 41.5,
@@ -1939,7 +2021,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		Check("V3 completion: manual RPM overrides without changing settings", () =>
 		{
 			MainWindow mainWindow = new MainWindow();
-			AppSettings appSettings = (AppSettings)(typeof(MainWindow).GetField("_settings", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(mainWindow));
+			AppSettings? appSettings = (AppSettings?)(typeof(MainWindow).GetField("_settings", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(mainWindow));
 			if (appSettings == null)
 			{
 				return false;
@@ -1974,7 +2056,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			}
 			karaokeWords.Update(TimeSpan.FromMilliseconds(500L));
 			TextBlock textBlock = (TextBlock)wrapPanel.Children[0];
-			DropShadowEffect dropShadowEffect = textBlock.Effect as DropShadowEffect;
+			DropShadowEffect? dropShadowEffect = textBlock.Effect as DropShadowEffect;
 			return textBlock.Foreground is LinearGradientBrush && dropShadowEffect != null && dropShadowEffect.BlurRadius <= 6.0 && dropShadowEffect.Opacity <= 0.36 && karaokeWords.CurrentWordIndex == 0;
 		});
 		Check("V3 completion: premium slider updates manual RPM without persistence", () =>
@@ -1992,10 +2074,10 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			settingsWindow.NavigateTo("Design");
 			Slider[] array = settingsWindow.SettingsContent.Children.OfType<Border>().SelectMany((Border card) =>
 			{
-				StackPanel obj = card.Child as StackPanel;
+				StackPanel? obj = card.Child as StackPanel;
 				return ((obj != null) ? obj.Children.OfType<Slider>() : null) ?? Enumerable.Empty<Slider>();
 			}).ToArray();
-			Slider slider = array.FirstOrDefault((Slider s) => s.Minimum == 24.0 && s.Maximum == 52.0);
+			Slider? slider = array.FirstOrDefault((Slider s) => s.Minimum == 24.0 && s.Maximum == 52.0);
 			if (slider == null)
 			{
 				return false;
@@ -2005,15 +2087,15 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		});
 		Check("V3 completion: unsigned update manifest cannot execute", () =>
 		{
-			MethodInfo method = typeof(VisionUpdateService).GetMethod("VerifySignedManifest", BindingFlags.Static | BindingFlags.NonPublic);
-			if ((object)method == null)
+			MethodInfo? method = typeof(VisionUpdateService).GetMethod("VerifySignedManifest", BindingFlags.Static | BindingFlags.NonPublic);
+			if (method is null)
 			{
 				return false;
 			}
 			string[] array = new string[3] { "missing-signature", "", "YWJj" };
 			foreach (string s in array)
 			{
-				object obj = method.Invoke(null, new object[2]
+				object? obj = method.Invoke(null, new object[2]
 				{
 					Encoding.UTF8.GetBytes("{\"Version\":\"99.0.0\"}"),
 					Encoding.ASCII.GetBytes(s)
@@ -2027,8 +2109,8 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		});
 		Check("V3 completion: updater rejects forged asset URLs", () =>
 		{
-			MethodInfo method = typeof(VisionUpdateService).GetMethod("VerifiedAssetUrl", BindingFlags.Static | BindingFlags.NonPublic);
-			if ((object)method == null)
+			MethodInfo? method = typeof(VisionUpdateService).GetMethod("VerifiedAssetUrl", BindingFlags.Static | BindingFlags.NonPublic);
+			if (method is null)
 			{
 				return false;
 			}
@@ -2168,7 +2250,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			{
 			});
 			SettingsWindow settingsWindow = new SettingsWindow(host, new AppSettings(), hotkeys);
-			MethodInfo method = typeof(SettingsWindow).GetMethod("ApplyPalette", BindingFlags.Instance | BindingFlags.NonPublic);
+			MethodInfo? method = typeof(SettingsWindow).GetMethod("ApplyPalette", BindingFlags.Instance | BindingFlags.NonPublic);
 			method?.Invoke(settingsWindow, null);
 			SolidColorBrush solidColorBrush = (SolidColorBrush)settingsWindow.Resources["AccentBrush"];
 			if (solidColorBrush.IsFrozen)
@@ -2181,7 +2263,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		});
 		Check("Chromatic settings: hotkeys and UI preferences survive JSON roundtrip", () =>
 		{
-			AppSettings appSettings = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings
+			AppSettings? appSettings = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings
 			{
 				AlbumColorsEnabled = false,
 				GlobalHotkeysEnabled = false,
@@ -2288,10 +2370,10 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			long num3 = PrecisionPlaybackClock.Stamp();
 			DateTimeOffset utcNow = DateTimeOffset.UtcNow;
 			precisionPlaybackClock.Update(new PlaybackClock(TimeSpan.FromMilliseconds(1100L), TimeSpan.FromMinutes(3L), utcNow, Playing: true, Valid: true), 1.0, num3, utcNow, newTrack: true);
-			karaokeWords.Update(precisionPlaybackClock.Estimated(num3).Value);
+			karaokeWords.Update((precisionPlaybackClock.Estimated(num3) ?? throw new InvalidOperationException("Missing clock sample")));
 			TextBlock textBlock = (TextBlock)wrapPanel.Children[0];
 			double offset = ((LinearGradientBrush)textBlock.Foreground).GradientStops[1].Offset;
-			karaokeWords.Update(precisionPlaybackClock.Estimated(num3 + Stopwatch.Frequency / 4).Value);
+			karaokeWords.Update((precisionPlaybackClock.Estimated(num3 + Stopwatch.Frequency / 4) ?? throw new InvalidOperationException("Missing clock sample")));
 			return karaokeWords.CurrentWordIndex == 0 && ((LinearGradientBrush)textBlock.Foreground).GradientStops[1].Offset > offset && textBlock.Effect is DropShadowEffect;
 		});
 		Check("Repair: legacy settings enable safe plain-lyrics fallback", () =>
@@ -2301,7 +2383,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 				PlainLyricsReader = false,
 				LyricsDisplayVersion = 0
 			};
-			AppSettings appSettings2 = (AppSettings)(typeof(SettingsStore).GetMethod("Normalize", BindingFlags.Static | BindingFlags.NonPublic)?.Invoke(null, new object[1] { appSettings }));
+			AppSettings? appSettings2 = (AppSettings?)(typeof(SettingsStore).GetMethod("Normalize", BindingFlags.Static | BindingFlags.NonPublic)?.Invoke(null, new object[1] { appSettings }));
 			return appSettings2 != null && appSettings2.PlainLyricsReader && appSettings2.LyricsDisplayVersion == 1 && appSettings2.VinylCenterTransparent;
 		});
 		Check("Repair: center is true alpha, with optional dark center", () =>
@@ -2344,7 +2426,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 		Check("Repair: plain lyrics display visibly without timestamps", () =>
 		{
 			MainWindow mainWindow = new MainWindow();
-			AppSettings appSettings = (AppSettings)(typeof(MainWindow).GetField("_settings", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(mainWindow));
+			AppSettings? appSettings = (AppSettings?)(typeof(MainWindow).GetField("_settings", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(mainWindow));
 			if (appSettings == null)
 			{
 				return false;
@@ -2376,7 +2458,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			IReadOnlyList<LyricLine> readOnlyList3 = WordLyricsParser.ParseLyricsfile(LocalAlignmentService.Parse("{\n              \"engine\":\"whisperx-forced-alignment\",\n              \"language\":\"en\",\"duration_ms\":4000,\"coverage\":1,\n              \"matched_words\":2,\"source_word_count\":2,\n              \"uncertain_lines\":[],\"lines\":[{\n                \"text\":\"Hello world\",\"start_ms\":1000,\"words\":[\n                {\"text\":\"Hello \",\"start_ms\":1000,\"end_ms\":1600,\"score\":0.9},\n                {\"text\":\"world\",\"start_ms\":1600,\"end_ms\":2400,\"score\":0.9}]\n              }]}", "test.wav", "own.txt").ToLyricsfile());
 			if (readOnlyList3.Count == 1)
 			{
-				IReadOnlyList<LyricWord> words = readOnlyList3[0].Words;
+				IReadOnlyList<LyricWord>? words = readOnlyList3[0].Words;
 				if (words != null && words.Count == 2)
 				{
 					KaraokeWords karaokeWords = new KaraokeWords(new WrapPanel())
@@ -2415,7 +2497,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 				int result3;
 				if (result2.Quality == "Word" && result2.Lines.Count == 1)
 				{
-					IReadOnlyList<LyricWord> words = result2.Lines[0].Words;
+					IReadOnlyList<LyricWord>? words = result2.Lines[0].Words;
 					result3 = ((words != null && words.Count == 2) ? 1 : 0);
 				}
 				else
@@ -2461,7 +2543,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			settingsWindow.NavigateTo("Lyrics");
 			string[] source = (from t in settingsWindow.SettingsContent.Children.OfType<Border>().SelectMany((Border b) =>
 				{
-					StackPanel obj = b.Child as StackPanel;
+					StackPanel? obj = b.Child as StackPanel;
 					return ((obj != null) ? obj.Children.OfType<TextBlock>() : null) ?? Enumerable.Empty<TextBlock>();
 				})
 				select t.Text).ToArray();

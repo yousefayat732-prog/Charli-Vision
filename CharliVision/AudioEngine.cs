@@ -13,6 +13,7 @@ public sealed class AudioEngine : IDisposable
 	private static readonly Guid IeeeFloatSubtype = new Guid("00000003-0000-0010-8000-00AA00389B71");
 
 	private readonly object _sync = new object();
+    private readonly object _captureGate = new object();
 
 	private readonly Complex[] _input = new Complex[2048];
 
@@ -26,7 +27,7 @@ public sealed class AudioEngine : IDisposable
 
 	private readonly float[] _window = new float[2048];
 
-	private WasapiLoopbackCapture? _capture;
+	private volatile WasapiLoopbackCapture? _capture;
 
 	private int _position;
 
@@ -82,9 +83,11 @@ public sealed class AudioEngine : IDisposable
 			_sampleRate = wasapiLoopbackCapture.WaveFormat.SampleRate;
 			UpdateBins();
 			wasapiLoopbackCapture.DataAvailable += CaptureData;
-			wasapiLoopbackCapture.RecordingStopped += (object? _, StoppedEventArgs _) =>
-			{
-				Available = false;
+			wasapiLoopbackCapture.RecordingStopped += (object? sender, StoppedEventArgs args) =>
+            {
+                if (!ReferenceEquals(sender, _capture)) return;
+                Available = false;
+                if (args.Exception != null) SettingsStore.Log(args.Exception);
 			};
 			_capture = wasapiLoopbackCapture;
 			wasapiLoopbackCapture.StartRecording();
@@ -98,21 +101,35 @@ public sealed class AudioEngine : IDisposable
 	}
 
 	private void CaptureData(object? sender, WaveInEventArgs e)
-	{
+    {
+        lock (_captureGate) { ProcessCaptureData(sender,e); }
+    }
+
+    internal static float SmoothBand(float previous, double target, double seconds)
+    {
+        target = double.IsFinite(target) ? Math.Clamp(target,0,1) : 0;
+        previous = float.IsFinite(previous) ? Math.Clamp(previous,0,1) : 0;
+        double duration = target > previous ? .025 : .13;
+        double alpha = 1 - Math.Exp(-Math.Clamp(seconds,0,1) / duration);
+        return (float)(previous + (target-previous)*alpha);
+    }
+
+    private void ProcessCaptureData(object? sender, WaveInEventArgs e)
+    {
 		if (!ReferenceEquals(sender, _capture)) return;
-        WaveFormat waveFormat = _capture?.WaveFormat;
+        WaveFormat? waveFormat = _capture?.WaveFormat;
 		if (waveFormat == null)
 		{
 			return;
 		}
 		int num = waveFormat.BitsPerSample / 8;
 		int blockAlign = waveFormat.BlockAlign;
-		if (num < 2 || blockAlign <= 0 || waveFormat.Channels <= 0)
+		if (num is < 2 or > 4 || waveFormat.Channels <= 0 || blockAlign < num * waveFormat.Channels)
 		{
 			return;
 		}
 		bool flag = waveFormat.Encoding == WaveFormatEncoding.IeeeFloat || (waveFormat is WaveFormatExtensible waveFormatExtensible && waveFormatExtensible.SubFormat == IeeeFloatSubtype);
-		for (int i = 0; i + blockAlign <= e.BytesRecorded; i += blockAlign)
+		for (int i = 0; i + blockAlign <= Math.Min(e.BytesRecorded, e.Buffer.Length); i += blockAlign)
 		{
 			float num2 = 0f;
 			for (int j = 0; j < waveFormat.Channels; j++)
@@ -143,7 +160,8 @@ public sealed class AudioEngine : IDisposable
 			{
 				num2 = 0f;
 			}
-			_sumSquares += num2 * num2;
+			num2 = Math.Clamp(num2,-1f,1f);
+            _sumSquares += num2 * num2;
 			_input[_position].X = num2 * _window[_position];
 			_input[_position].Y = 0f;
 			if (++_position != 2048)
@@ -154,11 +172,13 @@ public sealed class AudioEngine : IDisposable
 			double num5 = Math.Sqrt(_sumSquares / 2048.0);
 			_sumSquares = 0.0;
 			LastRms = num5;
+            double frameSeconds = 2048.0 / Math.Max(1,_sampleRate);
+            System.Threading.Interlocked.Exchange(ref _lastAudioStamp,System.Diagnostics.Stopwatch.GetTimestamp());
 			if (num5 < 0.00015)
 			{
 				lock (_sync)
 				{
-					Array.Clear(_levels, 0, _levels.Length);
+					for(int band=0;band<BandCount;band++) _levels[band]=SmoothBand(_levels[band],0,frameSeconds);
 				}
 				continue;
 			}
@@ -192,7 +212,7 @@ public sealed class AudioEngine : IDisposable
 				for (int m = 0; m < 92; m++)
 				{
 					double x2 = Math.Clamp((double)(((double)_raw[m] < Math.Max(0.0005, num6 * 0.018)) ? 0f : _raw[m]) * _autoGain * Math.Clamp(Sensitivity, 0.5, 2.5), 0.0, 1.0);
-					_levels[m] = (float)Math.Pow(x2, 0.85);
+					_levels[m] = SmoothBand(_levels[m], Math.Pow(x2, 0.85),frameSeconds);
 				}
 			}
 		}
@@ -223,13 +243,13 @@ public sealed class AudioEngine : IDisposable
 
 	public void Stop()
 	{
-		WasapiLoopbackCapture capture = _capture;
+		WasapiLoopbackCapture? capture = _capture;
 		_capture = null;
 		if (capture != null)
 		{
 			try
 			{
-				capture.StopRecording();
+				capture.DataAvailable -= CaptureData; capture.StopRecording();
 			}
 			catch
 			{
@@ -242,8 +262,10 @@ public sealed class AudioEngine : IDisposable
 			{
 			}
 		}
-		Available = false;
-		LastRms = 0.0;
+		lock (_captureGate)
+        {
+        Available = false;
+        LastRms = 0.0;
         System.Threading.Interlocked.Exchange(ref _lastAudioStamp,0);
 		_autoGain = 1.0;
 		_position = 0;
@@ -251,10 +273,11 @@ public sealed class AudioEngine : IDisposable
 		lock (_sync)
 		{
 			Array.Clear(_levels, 0, _levels.Length);
-		}
-	}
+        }
+        }
+    }
 
-	public void Dispose()
+    public void Dispose()
 	{
 		Stop();
 	}

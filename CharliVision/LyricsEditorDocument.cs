@@ -27,7 +27,7 @@ public static class LyricsEditorDocument
 		}
 		if (result.Lines.Any((LyricLine l) =>
 		{
-			IReadOnlyList<LyricWord> words2 = l.Words;
+			IReadOnlyList<LyricWord>? words2 = l.Words;
 			return words2 != null && words2.Count > 0;
 		}))
 		{
@@ -39,7 +39,7 @@ public static class LyricsEditorDocument
 					["text"] = line.Text,
 					["start_ms"] = (long)Math.Round(line.Time.TotalMilliseconds)
 				};
-				IReadOnlyList<LyricWord> words = line.Words;
+				IReadOnlyList<LyricWord>? words = line.Words;
 				if (words != null && words.Count > 0)
 				{
 					List<Dictionary<string, object>> list2 = new List<Dictionary<string, object>>();
@@ -96,7 +96,7 @@ public static class LyricsEditorDocument
 			}
 			return new LyricResult(readOnlyList2, "Eigene Zeitkorrektur", Synchronized: true, "Eigener Editor", readOnlyList2.Any((LyricLine l) =>
 			{
-				IReadOnlyList<LyricWord> words = l.Words;
+				IReadOnlyList<LyricWord>? words = l.Words;
 				return words != null && words.Count > 0;
 			}) ? "Word" : "Line");
 		}
@@ -105,7 +105,7 @@ public static class LyricsEditorDocument
 			IReadOnlyList<LyricLine> readOnlyList = WordLyricsParser.ParseLyricsfile(raw);
 			if (readOnlyList.Count == 0 || !readOnlyList.Any((LyricLine l) =>
 			{
-				IReadOnlyList<LyricWord> words = l.Words;
+				IReadOnlyList<LyricWord>? words = l.Words;
 				return words != null && words.Count > 0;
 			}))
 			{

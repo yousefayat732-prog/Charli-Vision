@@ -124,7 +124,7 @@ public sealed class KaraokeWords
 	public bool Setup(LyricLine line)
 	{
 		Clear();
-		IReadOnlyList<LyricWord> words = line.Words;
+		IReadOnlyList<LyricWord>? words = line.Words;
 		if (words == null || words.Count <= 0 || words.Count > 70 || line.Text.Length > 170)
 		{
 			return false;
@@ -315,7 +315,7 @@ public sealed class KaraokeWords
 			double num5;
 			if (flag)
 			{
-				double totalMilliseconds = (wordItem2.Timing.End.Value - wordItem2.Timing.Start).TotalMilliseconds;
+				double totalMilliseconds = (wordItem2.Timing.End.GetValueOrDefault(wordItem2.Timing.Start) - wordItem2.Timing.Start).TotalMilliseconds;
 				num5 = Math.Clamp((position - wordItem2.Timing.Start).TotalMilliseconds / totalMilliseconds, 0.0, 1.0);
 			}
 			else

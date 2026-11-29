@@ -75,7 +75,12 @@ internal static class GlassWindowMaterial
 
 	internal static Brush Card(ChromaticTokens t)
 	{
-		return Gradient(Tone(t.Accent, 142, 0.12), Color.FromArgb(129, 25, 41, 51));
+		var brush = new LinearGradientBrush { StartPoint=new Point(0,0), EndPoint=new Point(1,1) };
+        brush.GradientStops.Add(new GradientStop(Tone(t.Palette.Highlight,160,.18),0));
+        brush.GradientStops.Add(new GradientStop(Tone(t.Accent,145,.12),.26));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(133,25,41,51),1));
+        brush.Freeze();
+        return brush;
 	}
 
 	internal static Brush Button(ChromaticTokens t)

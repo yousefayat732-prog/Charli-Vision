@@ -65,6 +65,10 @@ public sealed class LyricsEditorWindow : Window
 	private string _mode;
 
 	private int _previewIndex = -999;
+    private readonly System.Windows.Threading.DispatcherTimer _draftTimer = new() { Interval=TimeSpan.FromMilliseconds(750) };
+    private string _savedContent = "";
+    private string _savedMode = "";
+    private bool _discardDraftOnClose;
 
 	public LyricsEditorWindow(MainWindow host, string songKey, LyricResult result)
 	{
@@ -164,18 +168,18 @@ public sealed class LyricsEditorWindow : Window
 		}));
 		wrapPanel.Children.Add(Action("Rückgängig", () =>
 		{
-			TextBox source = _source;
+			TextBox? source = _source;
 			if (source != null && source.CanUndo)
 			{
-				_source.Undo();
+				source.Undo();
 			}
 		}));
 		wrapPanel.Children.Add(Action("Wiederholen", () =>
 		{
-			TextBox source = _source;
+			TextBox? source = _source;
 			if (source != null && source.CanRedo)
 			{
-				_source.Redo();
+				source.Redo();
 			}
 		}));
 		Grid.SetRow(wrapPanel, 1);
@@ -231,6 +235,7 @@ public sealed class LyricsEditorWindow : Window
 		wrapPanel2.Children.Add(Action("Vorschau aktualisieren", LoadPreview));
 		wrapPanel2.Children.Add(Action("Datei importieren", ImportFile));
 		wrapPanel2.Children.Add(Action("Exportieren", ExportFile));
+        wrapPanel2.Children.Add(Action("TTML exportieren", ExportTtml));
 		wrapPanel2.Children.Add(Action("Original anzeigen", () =>
 		{
 			_source.Text = _original;
@@ -245,11 +250,27 @@ public sealed class LyricsEditorWindow : Window
 		Grid.SetRow(stackPanel2, 5);
 		grid.Children.Add(stackPanel2);
 		Content = grid;
+        _savedContent=_source.Text;_savedMode=_mode;
+        _draftTimer.Tick += (_,_) => { _draftTimer.Stop(); PersistDraft(); };
+        _source.TextChanged += (_,_) => { _draftTimer.Stop(); _draftTimer.Start(); };
+        _format.SelectionChanged += (_,_) => { _draftTimer.Stop(); _draftTimer.Start(); };
+        Closed += (_,_) => { _draftTimer.Stop(); if(!_discardDraftOnClose)PersistDraft(); };
 		_status.Text = ((_original.Length == 0) ? "Keine Lyrics geladen. Du kannst eigene LRC-, YAML- oder TXT-Dateien importieren." : "Eine lokale Bearbeitung überschreibt keine Online-Quelle.");
-		Loaded += (object _, RoutedEventArgs _) =>
-		{
-			LoadPreview();
-		};
+		Loaded += (_,_) =>
+        {
+            try
+            {
+                var draft=LyricsEditorFiles.LoadDraft(SettingsStore.DirectoryPath,_songKey);
+                if(draft!=null)
+                {
+                    _mode=draft.Mode;_format.SelectedItem=_mode;_source.Text=draft.Content;
+                    LoadPreview();_status.Text="Nicht gespeicherter lokaler Entwurf wiederhergestellt.";
+                    return;
+                }
+            }
+            catch(Exception ex){SettingsStore.Log(ex);}
+            LoadPreview();
+        };
 	}
 
 	private static Button Action(string text, Action call)
@@ -326,7 +347,7 @@ public sealed class LyricsEditorWindow : Window
 		{
 			return;
 		}
-		IReadOnlyList<LyricWord> words;
+		IReadOnlyList<LyricWord>? words;
 		if (num != _previewIndex)
 		{
 			_previewIndex = num;
@@ -350,12 +371,33 @@ public sealed class LyricsEditorWindow : Window
 		}
 	}
 
-	private void ImportFile()
+	private void PersistDraft()
+    {
+        try
+        {
+            if(_source.Text==_savedContent && _mode==_savedMode) LyricsEditorFiles.ClearDraft(SettingsStore.DirectoryPath,_songKey);
+            else LyricsEditorFiles.SaveDraft(SettingsStore.DirectoryPath,_songKey,_mode,_source.Text);
+        }
+        catch(Exception ex){SettingsStore.Log(ex);}
+    }
+
+    private void ExportTtml()
+    {
+        try
+        {
+            var content=LyricsEditorFiles.ExportTtml(LyricsEditorDocument.Validate(_source.Text,_mode));
+            var dialog=new SaveFileDialog { Filter="TTML|*.ttml",FileName="CharliVision.ttml",AddExtension=true };
+            if(dialog.ShowDialog(this)==true){File.WriteAllText(dialog.FileName,content,new UTF8Encoding(false));_status.Text="TTML exportiert.";}
+        }
+        catch(Exception ex){_status.Text="TTML: "+ex.Message;}
+    }
+
+    private void ImportFile()
 	{
 		OpenFileDialog openFileDialog = new OpenFileDialog
 		{
 			Title = "Eigene Lyrics-Datei öffnen",
-			Filter = "Lyrics (LRC, TXT, YAML)|*.lrc;*.txt;*.yaml;*.yml",
+			Filter = "Lyrics (LRC, TXT, YAML, TTML)|*.lrc;*.txt;*.yaml;*.yml;*.ttml",
 			CheckFileExists = true
 		};
 		if (openFileDialog.ShowDialog(this) == true)
@@ -367,6 +409,18 @@ public sealed class LyricsEditorWindow : Window
 				return;
 			}
 			string text = fileInfo.Extension.ToLowerInvariant();
+            if(text==".ttml")
+            {
+                try
+                {
+                    var imported=LyricsEditorFiles.ImportTtml(File.ReadAllText(fileInfo.FullName));
+                    _mode=imported.Quality;_format.SelectedItem=_mode;
+                    _source.Text=LyricsEditorDocument.Export(imported);
+                    LoadPreview();_status.Text="TTML importiert; bitte Zeitmarken kontrollieren.";
+                }
+                catch(Exception ex){_status.Text="TTML: "+ex.Message;}
+                return;
+            }
 			bool flag = ((text == ".yaml" || text == ".yml") ? true : false);
 			ref string mode = ref _mode;
 			string text2;
@@ -431,7 +485,9 @@ public sealed class LyricsEditorWindow : Window
 			}
 			else
 			{
-				_status.Text = "Lokal gespeichert. Das aktuelle Overlay lädt die Korrektur.";
+				_savedContent=_source.Text;_savedMode=_mode;
+                LyricsEditorFiles.ClearDraft(SettingsStore.DirectoryPath,_songKey);
+                _status.Text = "Lokal gespeichert. Das aktuelle Overlay lädt die Korrektur.";
 			}
 		}
 		catch (Exception ex)
@@ -446,7 +502,9 @@ public sealed class LyricsEditorWindow : Window
 		{
 			if (_host.RestoreOnlineLyrics(_songKey))
 			{
-				_status.Text = "Lokale Änderungen gesichert; Online-Lyrics werden neu geladen.";
+				_discardDraftOnClose=true;
+                LyricsEditorFiles.ClearDraft(SettingsStore.DirectoryPath,_songKey);
+                _status.Text = "Lokale Änderungen gesichert; Online-Lyrics werden neu geladen.";
 				Close();
 			}
 			else

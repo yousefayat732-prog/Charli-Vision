@@ -40,6 +40,7 @@ public static class SettingsStore
 
     private static AppSettings Normalize(AppSettings settings)
 	{
+        settings.MonitorPositions ??= new();
 		if (settings.Hotkeys == null)
 		{
 			Dictionary<string, string> dictionary = (settings.Hotkeys = new Dictionary<string, string>());

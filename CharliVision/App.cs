@@ -40,8 +40,8 @@ public class App : Application
 					SignedVisionSource source = new SignedVisionSource();
 					VelopackAssetFeed velopackAssetFeed = await source.GetReleaseFeed(VelopackLocator.Current.Log, "CharliVision.Desktop", "win");
 					VelopackAsset full = velopackAssetFeed.Assets.First((VelopackAsset a) => a.Type.ToString() == "Full");
-					VelopackAsset delta = velopackAssetFeed.Assets.FirstOrDefault((VelopackAsset a) => a.Type.ToString() == "Delta");
-					if ((object)delta != null)
+					VelopackAsset? delta = velopackAssetFeed.Assets.FirstOrDefault((VelopackAsset a) => a.Type.ToString() == "Delta");
+					if (delta is not null)
 					{
 						string path2 = Path.GetTempFileName();
 						try
@@ -55,7 +55,7 @@ public class App : Application
 							File.Delete(path2);
 						}
 					}
-					return "PASS: authenticated pinned public feed; full=" + full.Version?.ToString() + "; delta download=" + (((object)delta == null) ? "not available" : "verified");
+					return "PASS: authenticated pinned public feed; full=" + full.Version?.ToString() + "; delta download=" + ((delta is null) ? "not available" : "verified");
 				}).GetAwaiter().GetResult();
 				File.WriteAllText(path, result);
 			}
@@ -67,7 +67,7 @@ public class App : Application
 			Shutdown();
 			return;
 		}
-		string text = Array.Find(e.Args, (string x) => x.StartsWith("--vinyl-frame-test", StringComparison.OrdinalIgnoreCase));
+		string? text = Array.Find(e.Args, (string x) => x.StartsWith("--vinyl-frame-test", StringComparison.OrdinalIgnoreCase));
 		if (text != null)
 		{
 			string mode;
@@ -174,7 +174,13 @@ public class App : Application
 			Shutdown();
 			return;
 		}
-		_instanceMutex = new Mutex(initiallyOwned: true, "Local\\CharliVisionStandaloneApp", out _ownsMutex);
+		if(LiveAcceptance.Requested)
+        {
+            StartupUri=null;
+            LiveAcceptance.Start(this);
+            return;
+        }
+        _instanceMutex = new Mutex(initiallyOwned: true, "Local\\CharliVisionStandaloneApp", out _ownsMutex);
 		if (!_ownsMutex)
 		{
 			Shutdown();
@@ -188,7 +194,7 @@ public class App : Application
 		Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
 		{
 			Window mainWindow = MainWindow;
-			MainWindow overlay = mainWindow as MainWindow;
+			MainWindow? overlay = mainWindow as MainWindow;
 			if (overlay != null)
 			{
 				if (Array.Exists(e.Args, (string x) => x.Equals("--settings-preview-app", StringComparison.OrdinalIgnoreCase)))

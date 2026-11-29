@@ -242,7 +242,7 @@ public sealed class AlignmentPreviewWindow : Window
 			_lastLine = int.MinValue;
 			return;
 		}
-		IReadOnlyList<LyricWord> words;
+		IReadOnlyList<LyricWord>? words;
 		if (num != _lastLine)
 		{
 			_lastLine = num;

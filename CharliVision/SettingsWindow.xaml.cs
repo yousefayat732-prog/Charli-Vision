@@ -132,7 +132,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 		renderTargetBitmap.Render(this);
 		PngBitmapEncoder pngBitmapEncoder = new PngBitmapEncoder();
 		pngBitmapEncoder.Frames.Add(BitmapFrame.Create(renderTargetBitmap));
-		Directory.CreateDirectory(Path.GetDirectoryName(path));
+		Directory.CreateDirectory(Path.GetDirectoryName(path) ?? throw new IOException("Missing directory"));
 		using FileStream stream = File.Create(path);
 		pngBitmapEncoder.Save(stream);
 	}
@@ -640,6 +640,10 @@ public partial class SettingsWindow : Window, IComponentConnector
             _settings.WhiteInkTransitions=true;_settings.WhiteInkAccent=.80;_settings.WhiteInkGlow=.55;
             _settings.WhiteInkLift=1;_settings.WhiteInkContrast=.5;SaveSoon();Select("Lyrics");
         }));
+        Toggle(parent2, "Smart Contrast (optional)", _settings.SmartBackgroundContrast, v =>
+        {
+            _settings.SmartBackgroundContrast=v;
+        }, "Nur im Auto-Modus: lokale Helligkeit weniger Desktop-Pixel messen. Keine Screenshots, kein Upload. Manuelle Farben haben Vorrang.");
         Toggle(parent2, "Hoher Textkontrast (Barrierefreiheit)", _settings.HighContrastLyrics, (bool v) =>
 		{
 			_settings.HighContrastLyrics = v;
@@ -650,7 +654,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 	private void BuildLocalAlignmentSection()
 	{
 		StackPanel stackPanel = Card("◉  LOKALE KI-WORTSYNCHRONISATION", "Nur ausdrücklich ausgewählte eigene Audiodateien + TXT/LRC. Die Engine arbeitet einmalig offline auf der CPU, nie mit Spotify-DRM-Audio.");
-		bool flag = LocalAlignmentService.TryGetConfig(out LocalAlignmentService.EnvironmentConfig _);
+		bool flag = LocalAlignmentService.TryGetConfig(out LocalAlignmentService.EnvironmentConfig? _);
 		stackPanel.Children.Add(Text(flag ? "WhisperX bereit · WAV / MP3 / FLAC / M4A · CPU-Ausführung" : "Optionale Engine fehlt – normale Lyrics und Spotify funktionieren weiterhin.", 12, muted: true));
 		WrapPanel wrapPanel = new WrapPanel
 		{
@@ -688,7 +692,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 		stackPanel.Children.Add(_alignmentStatusText);
 		System.Windows.Controls.Button button2 = Button("Eigene Audiodatei + Text auswählen", () =>
 		{
-			RunLocalAlignmentAsync();
+			BackgroundTask.Observe(RunLocalAlignmentAsync());
 		}, "Keine Aufnahme oder Verarbeitung von Spotify-Streams.");
 		button2.IsEnabled = flag && !_alignmentBusy;
 		System.Windows.Controls.Button button3 = Button("Berechnung abbrechen", () =>
@@ -697,7 +701,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 		});
 		button3.IsEnabled = _alignmentBusy;
 		Actions(stackPanel, button2, button3);
-		if ((object)_alignmentPreview != null)
+		if (_alignmentPreview is not null)
 		{
 			LocalAlignmentService.Preview alignmentPreview = _alignmentPreview;
 			StackPanel parent = Card("ERGEBNIS PRÜFEN — NICHT AUTOMATISCH ÜBERNEHMEN", $"{Path.GetFileName(alignmentPreview.AudioPath)} · {alignmentPreview.MatchedWords}/{alignmentPreview.SourceWords} Wörter · " + (double.IsFinite(alignmentPreview.TextSimilarity) ? $"Text/Audio-Prüfung {alignmentPreview.TextSimilarity:P0} · " : "") + $"{alignmentPreview.UncertainLines.Count} unsichere Zeilen · " + $"{alignmentPreview.Lines.Count} Zeilen. " + "Nicht zugeordnete Stellen enthalten keine künstlichen Wortzeiten.");
@@ -790,7 +794,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 
 	private void OpenAlignmentPreview()
 	{
-		if ((object)_alignmentPreview != null)
+		if (_alignmentPreview is not null)
 		{
 			AlignmentPreviewWindow alignmentPreviewWindow = new AlignmentPreviewWindow(_alignmentPreview, _host.ActivePalette);
 			alignmentPreviewWindow.Owner = this;
@@ -800,7 +804,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 
 	private void ExportLocalAlignment()
 	{
-		if ((object)_alignmentPreview != null)
+		if (_alignmentPreview is not null)
 		{
 			Microsoft.Win32.SaveFileDialog saveFileDialog = new Microsoft.Win32.SaveFileDialog
 			{
@@ -820,7 +824,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 
 	private void SaveAlignmentToCurrentSong()
 	{
-		if ((object)_alignmentPreview == null)
+		if (_alignmentPreview is null)
 		{
 			return;
 		}
@@ -1149,9 +1153,46 @@ public partial class SettingsWindow : Window, IComponentConnector
             Actions(profiles, Button($"Profil {slot} speichern", () => { VisionProfiles.Save(SettingsStore.DirectoryPath,slot,_settings); Status($"Profil {slot} gespeichert."); }),
                 Button($"Profil {slot} laden", () => { VisionProfiles.Load(SettingsStore.DirectoryPath,slot,_settings); SaveSoon(); Select("App"); Status($"Profil {slot} geladen."); }));
         }
+        StackPanel named = Card("DEINE DESIGNPROFILE", "Eigene Profile erstellen, laden, umbenennen, duplizieren und als JSON austauschen. Position, Hotkeys und Zugangsdaten bleiben unveraendert.");
+        var profileSelect = new System.Windows.Controls.ComboBox { Margin = new Thickness(0,4,0,8), MinHeight = 32 };
+        var profileName = new System.Windows.Controls.TextBox { Margin = new Thickness(0,4,0,8), MinHeight = 32, MaxLength = 48 };
+        named.Children.Add(Text("Gespeichertes Profil",12,true)); named.Children.Add(profileSelect);
+        named.Children.Add(Text("Name fuer neues Profil / Umbenennung",12,true)); named.Children.Add(profileName);
+        void RefreshProfiles(string? preferred = null)
+        {
+            var names=NamedVisionProfiles.List(SettingsStore.DirectoryPath);
+            profileSelect.ItemsSource=names;
+            profileSelect.SelectedItem=preferred ?? names.FirstOrDefault();
+        }
+        string SelectedProfile() => profileSelect.SelectedItem as string ?? throw new InvalidOperationException("Bitte zuerst ein Profil auswaehlen.");
+        RefreshProfiles();
+        Actions(named, Button("Erstellen", () => { NamedVisionProfiles.Create(SettingsStore.DirectoryPath,profileName.Text,_settings); RefreshProfiles(profileName.Text.Trim()); Status("Profil gespeichert."); }),
+            Button("Anwenden", () => { NamedVisionProfiles.Load(SettingsStore.DirectoryPath,SelectedProfile(),_settings); SaveSoon(); Select("App"); Status("Profil angewendet."); }),
+            Button("Umbenennen", () => { NamedVisionProfiles.Rename(SettingsStore.DirectoryPath,SelectedProfile(),profileName.Text); RefreshProfiles(profileName.Text.Trim()); Status("Profil umbenannt."); }),
+            Button("Duplizieren", () => { NamedVisionProfiles.Duplicate(SettingsStore.DirectoryPath,SelectedProfile(),profileName.Text); RefreshProfiles(profileName.Text.Trim()); Status("Profil dupliziert."); }));
+        Actions(named, Button("Exportieren", () =>
+        {
+            string selected=SelectedProfile();
+            var dialog=new Microsoft.Win32.SaveFileDialog { Filter="Charli Vision Profil|*.json", FileName=selected+".json", AddExtension=true };
+            if(dialog.ShowDialog(this)==true) { NamedVisionProfiles.Export(SettingsStore.DirectoryPath,selected,dialog.FileName); Status("Profil exportiert."); }
+        }), Button("Importieren", () =>
+        {
+            var dialog=new Microsoft.Win32.OpenFileDialog { Filter="Charli Vision Profil|*.json", CheckFileExists=true };
+            if(dialog.ShowDialog(this)==true) { NamedVisionProfiles.Import(SettingsStore.DirectoryPath,dialog.FileName,profileName.Text); RefreshProfiles(profileName.Text.Trim()); Status("Profil importiert."); }
+        }), Button("Darstellung zuruecksetzen", () =>
+        {
+            if(System.Windows.MessageBox.Show(this,"Darstellung auf Standardwerte setzen?","Charli Vision",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return;
+            NamedVisionProfiles.ResetAppearance(_settings); SaveSoon(); Select("App"); Status("Darstellung zurueckgesetzt.");
+        }));
+        Actions(named, Button("Classic", () => { NamedVisionProfiles.ResetAppearance(_settings); _settings.RenderProfile="Balanced"; SaveSoon(); Select("App"); }),
+            Button("Balanced", () => { _settings.RenderProfile="Balanced"; _settings.VinylQuality="Balanced"; _settings.GamingMode=false; SaveSoon(); Select("App"); }),
+            Button("Smooth", () => { _settings.RenderProfile="Smooth"; _settings.GamingMode=false; _settings.ReducedMotion=false; SaveSoon(); Select("App"); }),
+            Button("High Refresh", () => { _settings.RenderProfile="High Refresh"; _settings.GamingMode=false; _settings.ReducedMotion=false; SaveSoon(); Select("App"); }));
         StackPanel backupCard = Card("BACKUP & WIEDERHERSTELLUNG", "Sichert Einstellungen, lokale Lyrics und Cache mit SHA-256. Vor einem Update wird automatisch ein geprueftes Backup erstellt.");
         TextBlock backupStatus = Text("Noch kein Backup in dieser Sitzung erstellt.", 12, muted: true);
         backupCard.Children.Add(backupStatus);
+        Toggle(backupCard,"Automatisches taegliches Backup",_settings.AutomaticDailyBackup,v=>_settings.AutomaticDailyBackup=v,
+            "Optional, im laufenden Betrieb. Maximal zehn gepruefte Sicherungen werden behalten.");
         bool backupBusy = false;
         Actions(backupCard, Button("Backup erstellen", async () =>
         {
@@ -1244,7 +1285,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 				Status("Tastenaufnahme abgebrochen.");
 				return;
 			}
-			string text = HotkeyManager.FromKey(key, Keyboard.Modifiers);
+			string? text = HotkeyManager.FromKey(key, Keyboard.Modifiers);
 			if (text != null)
 			{
 				if (_hotkeys.Configure(valueOrDefault, text, out string status))
@@ -1262,7 +1303,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 		else if (!(e.OriginalSource is System.Windows.Controls.Primitives.TextBoxBase) && !(e.OriginalSource is System.Windows.Controls.Primitives.ButtonBase) && !(e.OriginalSource is Slider) && !(e.OriginalSource is System.Windows.Controls.ComboBox))
 		{
 			Key key2 = ((e.Key == Key.System) ? e.SystemKey : e.Key);
-			string input = HotkeyManager.FromKey(key2, Keyboard.Modifiers);
+			string? input = HotkeyManager.FromKey(key2, Keyboard.Modifiers);
 			if (input != null && HotkeyManager.Actions.Any((VisionAction a) => _hotkeys.Binding(a).Equals(input, StringComparison.OrdinalIgnoreCase)))
 			{
 				_hotkeys.ProcessFocusedKey(key2, Keyboard.Modifiers);

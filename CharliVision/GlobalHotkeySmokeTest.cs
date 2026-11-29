@@ -61,6 +61,7 @@ public static class GlobalHotkeySmokeTest
 				Keyboard = new KeyboardInput
 				{
 					VirtualKey = vk,
+                    Scan = 0, Time = 0, ExtraInfo = 0,
 					Flags = (up ? 2u : 0u)
 				}
 			}
@@ -161,7 +162,7 @@ public static class GlobalHotkeySmokeTest
 			string[] array = new string[3] { "chrome", "Discord", "Spotify" };
 			foreach (string text in array)
 			{
-				Process process = Process.GetProcessesByName(text).FirstOrDefault((Process p) => p.MainWindowHandle != IntPtr.Zero);
+				Process? process = Process.GetProcessesByName(text).FirstOrDefault((Process p) => p.MainWindowHandle != IntPtr.Zero);
 				if (process == null)
 				{
 					list.Add(text.ToUpperInvariant() + "=NOT_RUNNING");

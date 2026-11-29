@@ -418,7 +418,7 @@ public partial class GlassMenuWindow : Window, IComponentConnector
 
 	private void Sub(string glyph, string label, string right, Action<StackPanel> contents)
 	{
-		System.Windows.Controls.Button b = null;
+		System.Windows.Controls.Button? b = null;
 		b = Row(glyph, label, right, () =>
 		{
 			if (b != null)
@@ -748,14 +748,14 @@ public partial class GlassMenuWindow : Window, IComponentConnector
 		renderTargetBitmap.Render(this);
 		PngBitmapEncoder pngBitmapEncoder = new PngBitmapEncoder();
 		pngBitmapEncoder.Frames.Add(BitmapFrame.Create(renderTargetBitmap));
-		Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
+		Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path) ?? throw new IOException("Missing directory"));
 		using FileStream stream = File.Create(path);
 		pngBitmapEncoder.Save(stream);
 	}
 
 	internal void CaptureSyncPreview(string path)
 	{
-		System.Windows.Controls.Button button = MenuItems.Children.OfType<System.Windows.Controls.Button>().FirstOrDefault((System.Windows.Controls.Button b) => b.Content is Grid grid && grid.Children.OfType<TextBlock>().Any((TextBlock t) => t.Text == "Lyrics-Synchronisation"));
+		System.Windows.Controls.Button? button = MenuItems.Children.OfType<System.Windows.Controls.Button>().FirstOrDefault((System.Windows.Controls.Button b) => b.Content is Grid grid && grid.Children.OfType<TextBlock>().Any((TextBlock t) => t.Text == "Lyrics-Synchronisation"));
 		if (button == null)
 		{
 			throw new InvalidOperationException("Sync row not found");

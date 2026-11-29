@@ -41,7 +41,7 @@ internal sealed class LyricMotion
 				{
 					if (_enabled)
 					{
-						TextEffectTarget[] targets = _targets;
+						TextEffectTarget[] targets = _targets ?? Array.Empty<TextEffectTarget>();
 						for (int i = 0; i < targets.Length; i++)
 						{
 							targets[i].Disable();
@@ -205,7 +205,7 @@ internal sealed class LyricMotion
 			}
 			_phrases.Clear();
 			Text.Text = line.Text;
-			IReadOnlyList<LyricWord> words = line.Words;
+			IReadOnlyList<LyricWord>? words = line.Words;
 			if (words == null || words.Count <= 0)
 			{
 				return;
@@ -272,7 +272,7 @@ internal sealed class LyricMotion
 				Run run = phrase.Run;
 				TimeSpan start = phrase.Start;
 				TimeSpan end = phrase.End;
-				Brush brush = null;
+				Brush? brush = null;
 				double num = 0.0;
 				if (position.HasValue)
 				{
@@ -335,7 +335,7 @@ internal sealed class LyricMotion
 			}
 			Glow.Opacity=_black.Enabled?_black.Glow*(.025+.15*_wordEnergy)*Current.Focus:_glow*Current.Focus;
             Glow.BlurRadius=_black.Enabled?(_black.White?5:3):4;
-			DropShadowEffect dropShadowEffect = ((Glow.Opacity > 0.001) ? Glow : null);
+			DropShadowEffect? dropShadowEffect = ((Glow.Opacity > 0.001) ? Glow : null);
 			if (Text.Effect != dropShadowEffect)
 			{
 				Text.Effect = dropShadowEffect;

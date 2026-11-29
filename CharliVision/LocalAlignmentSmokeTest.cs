@@ -22,11 +22,11 @@ public static class LocalAlignmentSmokeTest
 		bool flag = false;
 		try
 		{
-			if (!LocalAlignmentService.TryGetConfig(out LocalAlignmentService.EnvironmentConfig result) || (object)result == null)
+			if (!LocalAlignmentService.TryGetConfig(out LocalAlignmentService.EnvironmentConfig? result) || result is null)
 			{
 				throw new InvalidOperationException("Local AI environment not configured");
 			}
-			string directoryName = Path.GetDirectoryName(result.Worker);
+			string? directoryName = Path.GetDirectoryName(result.Worker) ?? throw new InvalidDataException("Missing worker directory");
 			string audio = Path.Combine(directoryName, "tests", "demo-voice.wav");
 			string text = Path.Combine(directoryName, "tests", "demo-voice.txt");
 			if (!File.Exists(audio) || !File.Exists(text))
@@ -50,9 +50,9 @@ public static class LocalAlignmentSmokeTest
 					alignmentPreviewWindow.Show();
 					TimeSpan position = (readOnlyList.FirstOrDefault((LyricLine x) =>
 					{
-						IReadOnlyList<LyricWord> words = x.Words;
+						IReadOnlyList<LyricWord>? words = x.Words;
 						return words != null && words.Count > 0;
-					}) ?? throw new InvalidDataException("No actual word timing")).Words[0].Start + TimeSpan.FromMilliseconds(170L);
+					}) ?? throw new InvalidDataException("No actual word timing")).Words?[0].Start + TimeSpan.FromMilliseconds(170L) ?? throw new InvalidDataException("Missing timed words");
 					alignmentPreviewWindow.RenderAt(position);
 					bool flag2 = alignmentPreviewWindow.CurrentWordIndex == 0;
 					list.Add("WPF_KARAOKE_HIGHLIGHT=" + flag2);

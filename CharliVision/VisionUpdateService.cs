@@ -72,7 +72,7 @@ public sealed class VisionUpdateService
 
     private static Uri VerifiedAssetUrl(JsonElement asset, string expectedFile)
 	{
-		if (!asset.TryGetProperty("name", out var value) || value.GetString() != expectedFile || !asset.TryGetProperty("browser_download_url", out var value2) || !Uri.TryCreate(value2.GetString(), UriKind.Absolute, out Uri result) || result.Scheme != Uri.UriSchemeHttps || !result.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !result.AbsolutePath.StartsWith("/yousefayat732-prog/Charli-Vision/releases/download/", StringComparison.OrdinalIgnoreCase) || !result.AbsolutePath.EndsWith("/" + expectedFile, StringComparison.Ordinal))
+		if (!asset.TryGetProperty("name", out var value) || value.GetString() != expectedFile || !asset.TryGetProperty("browser_download_url", out var value2) || !Uri.TryCreate(value2.GetString(), UriKind.Absolute, out Uri? result) || result.Scheme != Uri.UriSchemeHttps || !result.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !result.AbsolutePath.StartsWith("/yousefayat732-prog/Charli-Vision/releases/download/", StringComparison.OrdinalIgnoreCase) || !result.AbsolutePath.EndsWith("/" + expectedFile, StringComparison.Ordinal))
 		{
 			throw new InvalidDataException("Ungültiges Release-Asset.");
 		}
@@ -167,7 +167,7 @@ public sealed class VisionUpdateService
 				return;
 			}
 			token.ThrowIfCancellationRequested();
-			UpdateInfo updateInfo = await manager.CheckForUpdatesAsync();
+			UpdateInfo? updateInfo = await manager.CheckForUpdatesAsync();
 			token.ThrowIfCancellationRequested();
 			_lastChecked = DateTime.UtcNow;
 			if (updateInfo == null)
@@ -207,10 +207,10 @@ public sealed class VisionUpdateService
 		await _gate.WaitAsync(token);
 		try
 		{
-			UpdateInfo update = _update;
+			UpdateInfo? update = _update;
 			if (update != null)
 			{
-				UpdateManager manager = _manager;
+				UpdateManager? manager = _manager;
 				if (manager != null)
 				{
 					Status = "Signierte Updatepakete werden geladen …";

@@ -16,12 +16,12 @@ internal static class V6OverlayQa
 
 	private static void Set(MainWindow host, string name, object? value)
 	{
-		typeof(MainWindow).GetField(name, Fields).SetValue(host, value);
+		(typeof(MainWindow).GetField(name, Fields) ?? throw new MissingFieldException(name)).SetValue(host, value);
 	}
 
 	private static void Invoke(MainWindow host, string name)
 	{
-		typeof(MainWindow).GetMethod(name, Fields).Invoke(host, null);
+		(typeof(MainWindow).GetMethod(name, Fields) ?? throw new MissingMethodException(name)).Invoke(host, null);
 	}
 
 	public static bool Run()
@@ -83,7 +83,7 @@ internal static class V6OverlayQa
 									}
 									if (entry.Mode == "Word")
 									{
-										IReadOnlyList<LyricWord> words = result.Lines[num2].Words;
+										IReadOnlyList<LyricWord>? words = result.Lines[num2].Words;
 										if (words == null || words.Count <= 0)
 										{
 											continue;
@@ -97,9 +97,9 @@ internal static class V6OverlayQa
 									throw new InvalidOperationException("No complete three-line preview candidate");
 								}
 								LyricLine lyricLine = result.Lines[num];
-								TimeSpan position = ((entry.Mode == "Word") ? (lyricLine.Words[0].Start + TimeSpan.FromMilliseconds(20L)) : (lyricLine.Time + TimeSpan.FromMilliseconds(20L)));
+								TimeSpan position = ((entry.Mode == "Word") ? ((lyricLine.Words ?? throw new InvalidOperationException("Missing timed words"))[0].Start + TimeSpan.FromMilliseconds(20L)) : (lyricLine.Time + TimeSpan.FromMilliseconds(20L)));
 								TimeSpan duration2 = TimeSpan.FromSeconds(Math.Max(600.0, position.TotalSeconds + 60.0));
-								MediaController mediaController = (MediaController)typeof(MainWindow).GetField("_media", Fields).GetValue(mainWindow);
+								MediaController mediaController = typeof(MainWindow).GetField("_media", Fields)?.GetValue(mainWindow) as MediaController ?? throw new InvalidOperationException("Missing media controller");
 								DateTimeOffset utcNow = DateTimeOffset.UtcNow;
 								mediaController.Clock.Update(new PlaybackClock(position, duration2, utcNow, Playing: false, Valid: true), 1.0, PrecisionPlaybackClock.Stamp(), utcNow, newTrack: true);
 								Invoke(mainWindow, "UpdateLyrics");

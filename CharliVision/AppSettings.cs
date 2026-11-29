@@ -3,11 +3,14 @@ using System.Text.Json.Serialization;
 
 namespace CharliVision;
 
+public sealed record MonitorPlacement(double X, double Y);
+
 public sealed class AppSettings
 {
 	public double? Left { get; set; }
 
 	public double? Top { get; set; }
+    public Dictionary<string,MonitorPlacement> MonitorPositions { get; set; } = new();
 
 	public double Scale { get; set; } = 1.0;
 
@@ -18,6 +21,7 @@ public sealed class AppSettings
 	public bool AutoStart { get; set; }
 
 	public bool AutomaticUpdateChecks { get; set; } = true;
+    public bool AutomaticDailyBackup { get; set; }
 
 	public bool ReducedMotion { get; set; }
 
@@ -68,6 +72,7 @@ public sealed class AppSettings
 	public double LyricsGlow { get; set; } = 0.55;
 
 	public bool HighContrastLyrics { get; set; }
+    public bool SmartBackgroundContrast { get; set; }
 
 	public string LyricsTextColor { get; set; } = "Auto";
     public bool BlackInkTransitions { get; set; } = true;

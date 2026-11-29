@@ -75,7 +75,7 @@ public static class V4WindowQa
 			{
 				return result;
 			}
-			T val = FindVisual<T>(child);
+			T? val = FindVisual<T>(child);
 			if (val != null)
 			{
 				return val;
@@ -135,11 +135,11 @@ public static class V4WindowQa
 			"Dedicated live WPF windows; transient in-memory AppSettings only"
 		};
 		bool pass = true;
-		MainWindow mainWindow = null;
-		Window window = null;
-		HotkeyManager hotkeyManager = null;
-		SettingsWindow settingsWindow = null;
-		GlassMenuWindow glassMenuWindow = null;
+		MainWindow? mainWindow = null;
+		Window? window = null;
+		HotkeyManager? hotkeyManager = null;
+		SettingsWindow? settingsWindow = null;
+		GlassMenuWindow? glassMenuWindow = null;
 		try
 		{
 			AppSettings settings = new AppSettings
@@ -163,7 +163,7 @@ public static class V4WindowQa
 				ShowInTaskbar = false
 			};
 			settingsWindow.Show();
-			Rectangle workingArea = Screen.PrimaryScreen.WorkingArea;
+			Rectangle workingArea = (Screen.PrimaryScreen ?? throw new InvalidOperationException("No primary screen")).WorkingArea;
 			settingsWindow.Left = (double)workingArea.Left + Math.Max(15.0, ((double)workingArea.Width - settingsWindow.Width) / 2.0);
 			settingsWindow.Top = (double)workingArea.Top + Math.Max(15.0, ((double)workingArea.Height - settingsWindow.Height) / 2.0);
 			Pump(400);
@@ -209,7 +209,7 @@ public static class V4WindowQa
 			Check("native scrollbar thumb value actually moves viewport", () =>
 			{
 				ScrollViewer settingsScroller = panel.SettingsScroller;
-				System.Windows.Controls.Primitives.ScrollBar target = FindVisual<System.Windows.Controls.Primitives.ScrollBar>(settingsScroller);
+				System.Windows.Controls.Primitives.ScrollBar? target = FindVisual<System.Windows.Controls.Primitives.ScrollBar>(settingsScroller);
 				settingsScroller.ScrollToTop();
 				Pump(80);
 				bool flag = System.Windows.Controls.Primitives.ScrollBar.PageDownCommand.CanExecute(null, target);
@@ -236,9 +236,9 @@ public static class V4WindowQa
 				ScrollViewer settingsScroller = panel.SettingsScroller;
 				settingsScroller.ScrollToTop();
 				Pump(90);
-				System.Windows.Controls.Primitives.ScrollBar scrollBar = FindVisual<System.Windows.Controls.Primitives.ScrollBar>(settingsScroller);
-				Thumb thumb = FindVisual<Thumb>(scrollBar);
-				Require(thumb != null && thumb.ActualHeight > 8.0, "Physical scrollbar thumb not laid out");
+				System.Windows.Controls.Primitives.ScrollBar? scrollBar = FindVisual<System.Windows.Controls.Primitives.ScrollBar>(settingsScroller);
+				Thumb thumb = FindVisual<Thumb>(scrollBar ?? throw new InvalidOperationException("No scrollbar")) ?? throw new InvalidOperationException("No scrollbar thumb");
+				Require(thumb.ActualHeight > 8.0, "Physical scrollbar thumb not laid out");
 				System.Windows.Point point = thumb.PointToScreen(new System.Windows.Point(thumb.ActualWidth / 2.0, thumb.ActualHeight / 2.0));
 				int num = (int)Math.Round(point.X);
 				int num2 = (int)Math.Round(point.Y);

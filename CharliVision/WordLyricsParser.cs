@@ -33,7 +33,7 @@ public static class WordLyricsParser
 					continue;
 				}
 				TimeSpan? timeSpan = Milliseconds(map2, "start_ms");
-				string text = Scalar(map2, "text");
+				string? text = Scalar(map2, "text");
 				if (!timeSpan.HasValue || text == null || text.Length > 400)
 				{
 					continue;
@@ -49,7 +49,7 @@ public static class WordLyricsParser
 						}
 						TimeSpan? timeSpan2 = Milliseconds(map3, "start_ms");
 						TimeSpan? timeSpan3 = Milliseconds(map3, "end_ms");
-						string text2 = Scalar(map3, "text");
+						string? text2 = Scalar(map3, "text");
 						if (timeSpan2.HasValue && text2 != null && text2.Length <= 120 && (!timeSpan3.HasValue || !(timeSpan3 < timeSpan2)) && !(timeSpan2 < timeSpan))
 						{
 							list2.Add(new LyricWord(timeSpan2.Value, timeSpan3, text2));
