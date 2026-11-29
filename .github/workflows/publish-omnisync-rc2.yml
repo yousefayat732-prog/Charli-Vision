@@ -1,0 +1,72 @@
+name: Publish verified OMNISYNC RC2 preview
+on:
+  push:
+    branches: [release/v12.1.0-rc.2]
+    paths: ['.github/workflows/publish-omnisync-rc2.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/release/v12.1.0-rc.2'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the successfully tested Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: charli-vision-v12.1.0-rc.2-unsigned
+          run-id: '46275098767'
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify tested commit and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 46275098767 --json headSha --jq .headSha)" = "46cf351b9c80668003808fea9adadc975b67be25"
+          test "$(gh run view 46275098767 --json conclusion --jq .conclusion)" = success
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          root = Path('candidate')
+          names = ['CharliVision.Desktop-win-Setup.exe', 'CharliVision.Desktop-win-Portable.zip']
+          checks = {}
+          for line in (root/'SHA256SUMS.txt').read_text(encoding='ascii').splitlines():
+              digest, name = line.split(None, 1)
+              checks[name.strip()] = digest.lower()
+          out = []
+          for name in names:
+              file = root/name
+              assert file.is_file() and not file.is_symlink()
+              with file.open('rb') as stream:
+                  actual = hashlib.file_digest(stream, 'sha256').hexdigest()
+              assert actual == checks[name], f'Checksum mismatch: {name}'
+              out.append(f'{actual}  {name}')
+          (root/'SHA256SUMS-preview.txt').write_text('\n'.join(out)+'\n', encoding='ascii')
+          PY
+      - name: Publish manual-download prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          # Charli Vision V12.1 — Project OMNISYNC RC2
+
+          Windows x64 preview, not a stable release.
+
+          - GENESIS local AI transcription, word alignment, model management, CUDA and CPU fallback.
+          - Automatic authorized local audio matching, quality ranking, improved multi-source searches and provider recovery.
+          - Automatic profile, gaming protection, bounded AI cache, runtime recovery and verified backup restore.
+          - Strict build, 161 self-tests and independent Windows installation QA passed. Local 31 OMNISYNC tests and GENESIS/alignment tests passed.
+          - Real playback coverage remains incomplete. Local AI requires explicitly authorized audio and cannot analyze arbitrary Spotify streams. No guaranteed lyrics coverage.
+          - Unsigned installer; verify SHA-256. Stable automatic update channel unchanged, no unsigned update feed published.
+
+          Tested source: 46cf351b9c80668003808fea9adadc975b67be25
+          Windows validation: https://github.com/yousefayat732-prog/Charli-Vision/actions/runs/46275098767
+          EOF
+          gh release create v12.1.0-rc.2 candidate/CharliVision.Desktop-win-Setup.exe candidate/CharliVision.Desktop-win-Portable.zip candidate/SHA256SUMS-preview.txt --target 46cf351b9c80668003808fea9adadc975b67be25 --title "CHARLI VISION V12.1 — PROJECT OMNISYNC RC2" --notes-file notes.md --prerelease --draft --latest=false
+          gh release edit v12.1.0-rc.2 --draft=false --prerelease --latest=false
+          gh release view v12.1.0-rc.2 --json url,tagName,isPrerelease,isDraft,assets
