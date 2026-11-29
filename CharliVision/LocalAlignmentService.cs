@@ -24,6 +24,9 @@ public static class LocalAlignmentService
 		public double TextSimilarity { get; init; } = double.NaN;
 
 		public bool FromCache { get; init; }
+        public bool IsTranscription { get; init; }
+        public string ModelName { get; init; } = "";
+        public string InferenceDevice { get; init; } = "";
 
 		public bool HasWordTiming => Lines.Any((Line l) => l.Words.Count > 0);
 
@@ -58,7 +61,7 @@ public static class LocalAlignmentService
 				["version"] = "1.0",
 				["metadata"] = new Dictionary<string, string>
 				{
-					["source"] = "Local user-owned audio",
+					["source"] = IsTranscription ? "Local AI transcription - requires review" : "Local user-owned audio",
 					["language"] = Language
 				},
 				["lines"] = list
@@ -158,7 +161,7 @@ public static class LocalAlignmentService
 		{
 			throw new InvalidDataException("Audio and source lyrics do not match reliably");
 		}
-		if (@int <= 0 || @int > 480000 || num < 0.0 || num > 1.0)
+		if (@int <= 0 || @int > 480000 || !double.IsFinite(num) || num < 0.0 || num > 1.0)
 		{
 			throw new InvalidDataException("Invalid alignment duration/coverage");
 		}
@@ -193,7 +196,7 @@ public static class LocalAlignmentService
 					int3 = current2.GetProperty("start_ms").GetInt64();
 					int4 = current2.GetProperty("end_ms").GetInt64();
 					num3 = current2.GetProperty("score").GetDouble();
-					if (text2.Length <= 120 && int3 >= int2 && int4 >= int3 && int4 <= @int + 100 && !(num3 < 0.0) && !(num3 > 1.0))
+					if (text2.Length <= 120 && int3 >= int2 && int4 >= int3 && int4 <= @int + 100 && double.IsFinite(num3) && num3 >= 0.0 && num3 <= 1.0)
 					{
 						if (list2.Count <= 0)
 						{
@@ -221,7 +224,10 @@ public static class LocalAlignmentService
 			select x.GetInt32()).Take(500).ToArray();
 		return new Preview(audioPath, lyricsPath, rootElement.GetProperty("language").GetString() ?? "en", @int, num, rootElement.GetProperty("matched_words").GetInt32(), rootElement.GetProperty("source_word_count").GetInt32(), uncertainLines, list)
 		{
-			TextSimilarity = num2
+			TextSimilarity = num2,
+            IsTranscription = rootElement.TryGetProperty("engine", out var engine) && engine.GetString() == "genesis-faster-whisper-transcription-v1",
+            ModelName = rootElement.TryGetProperty("model",out var model) ? model.GetString() ?? "" : "",
+            InferenceDevice = rootElement.TryGetProperty("device",out var device) ? device.GetString() ?? "" : ""
 		};
 	}
 

@@ -50,6 +50,8 @@ public partial class SettingsWindow : Window, IComponentConnector
 	private string _alignmentStatus = "Bereit – nur eigene, lokal ausgewählte Dateien";
 
 	private string _alignmentLanguage = "en";
+    private string _alignmentTargetKey = "";
+    private string _genesisModelStatus = "Modellbestand prüfen, um installierte Modelle und Speicherplatz zu sehen.";
 
 	private TextBlock? _alignmentStatusText;
 
@@ -653,20 +655,39 @@ public partial class SettingsWindow : Window, IComponentConnector
 
 	private void BuildLocalAlignmentSection()
 	{
-		StackPanel stackPanel = Card("◉  LOKALE KI-WORTSYNCHRONISATION", "Nur ausdrücklich ausgewählte eigene Audiodateien + TXT/LRC. Die Engine arbeitet einmalig offline auf der CPU, nie mit Spotify-DRM-Audio.");
+		StackPanel stackPanel = Card("◉  GENESIS AI & LYRICS · LOKALE KI-WORTSYNCHRONISATION", "Eigene Audiodateien: Lokale Analyse nur ausdrücklich ausgewählter eigener oder autorisierter Audiodateien. Kein Streaming-Mitschnitt und kein Audio-Upload.");
+        Toggle(stackPanel,"GENESIS AI aktivieren",_settings.GenesisEnabled,v=>{_settings.GenesisEnabled=v;Select("Lyrics");});
+        Toggle(stackPanel,"Lokale KI-Transkription",_settings.GenesisTranscriptionEnabled,v=>_settings.GenesisTranscriptionEnabled=v);
+        Toggle(stackPanel,"KI-Synchronisierung vorhandener Texte",_settings.GenesisAlignmentEnabled,v=>_settings.GenesisAlignmentEnabled=v);
+        Choice(stackPanel,"KI-Performance",new[]{("Eco","Eco"),("Balanced","Balanced"),("Maximum Quality","Maximum Quality"),("Gaming","Gaming")},_settings.GenesisProfile,v=>{_settings.GenesisProfile=v;Select("Lyrics");});
+        Choice(stackPanel,"Modell",GenesisModelManager.Models.Select(m=>(m,m)),_settings.GenesisModel,v=>_settings.GenesisModel=v);
+        Choice(stackPanel,"Inferenz (Transkription)",new[]{("CPU (empfohlen)","cpu"),("CUDA mit CPU-Fallback","cuda")},_settings.GenesisDevice,v=>_settings.GenesisDevice=v);
+        Slider(stackPanel,"CPU-Threads",_settings.GenesisThreads,1,4,1,"",v=>_settings.GenesisThreads=(int)v);
+        Choice(stackPanel,"Optionale Gesangstrennung",new[]{("Aus","off"),("Bei schwacher Erkennung","auto"),("Immer vergleichen","always")},_settings.GenesisSeparation,v=>_settings.GenesisSeparation=v);
+        stackPanel.Children.Add(Text("Hybrid Demucs: optionaler CPU-Vergleich, nur bei lokaler Vorab-Analyse. Konfidenz ist kein Beweis für richtige Lyrics.",12,muted:true));
+        Toggle(stackPanel,"Gaming-Schutz",_settings.GenesisGamingProtection,v=>_settings.GenesisGamingProtection=v,"Bricht laufende KI-Jobs bei erkannter fremder Vollbildanwendung ab.");
+        Toggle(stackPanel,"KI-Ergebnisse dauerhaft zwischenspeichern",_settings.GenesisUseCache,v=>_settings.GenesisUseCache=v);
+        Actions(stackPanel,Button("KI-Runtime installieren",()=>BackgroundTask.Observe(InstallGenesisRuntime())),
+            Button("CUDA-Bibliotheken installieren",()=>BackgroundTask.Observe(InstallGenesisCuda())));
+        var modelInfo=Text(_genesisModelStatus,12,muted:true);
+        modelInfo.TextWrapping=TextWrapping.Wrap;
+        stackPanel.Children.Add(modelInfo);
+        Actions(stackPanel,Button("Modelle prüfen",()=>BackgroundTask.Observe(RunGenesisModelAction("list",modelInfo))),
+            Button("Modell laden / aktualisieren",()=>BackgroundTask.Observe(RunGenesisModelAction("download",modelInfo))),
+            Button("Modell entfernen",()=>BackgroundTask.Observe(RunGenesisModelAction("remove",modelInfo))));
 		bool flag = LocalAlignmentService.TryGetConfig(out LocalAlignmentService.EnvironmentConfig? _);
 		stackPanel.Children.Add(Text(flag ? "WhisperX bereit · WAV / MP3 / FLAC / M4A · CPU-Ausführung" : "Optionale Engine fehlt – normale Lyrics und Spotify funktionieren weiterhin.", 12, muted: true));
 		WrapPanel wrapPanel = new WrapPanel
 		{
 			Margin = new Thickness(0.0, 9.0, 0.0, 7.0)
 		};
-		(string, string)[] array = new (string, string)[5]
+		(string, string)[] array = new (string, string)[7]
 		{
 			("Deutsch", "de"),
 			("English", "en"),
 			("Français", "fr"),
 			("Español", "es"),
-			("Italiano", "it")
+			("Italiano", "it"), ("العربية", "ar"), ("Auto", "auto")
 		};
 		for (int i = 0; i < array.Length; i++)
 		{
@@ -694,13 +715,21 @@ public partial class SettingsWindow : Window, IComponentConnector
 		{
 			BackgroundTask.Observe(RunLocalAlignmentAsync());
 		}, "Keine Aufnahme oder Verarbeitung von Spotify-Streams.");
-		button2.IsEnabled = flag && !_alignmentBusy;
+		button2.IsEnabled = flag && !_alignmentBusy && _settings.GenesisEnabled && _settings.GenesisAlignmentEnabled && _settings.GenesisProfile!="Gaming";
 		System.Windows.Controls.Button button3 = Button("Berechnung abbrechen", () =>
 		{
 			_alignmentCancel?.Cancel();
 		});
-		button3.IsEnabled = _alignmentBusy;
-		Actions(stackPanel, button2, button3);
+		button3.IsEnabled = true;
+		var transcribe = Button("KI-Text aus eigener Audiodatei", () => BackgroundTask.Observe(RunLocalAlignmentAsync(true)),
+            "Lokale KI-Transkription ohne vorhandenen Text. Ergebnis ist ein Entwurf; nur bereits installierte Modelle.");
+        transcribe.IsEnabled=flag && !_alignmentBusy && _settings.GenesisEnabled && _settings.GenesisTranscriptionEnabled && _settings.GenesisProfile!="Gaming";
+        var smart=Button("Aktuellen Song mit eigener Audio analysieren",()=>BackgroundTask.Observe(RunLocalAlignmentAsync(false,true)),
+            "Verwendet vorhandene Plain-Lyrics oder erstellt einen KI-Entwurf. Keine Streaming-Audioaufnahme.");
+        smart.IsEnabled=flag && !_alignmentBusy && _settings.GenesisEnabled && _settings.GenesisProfile!="Gaming";
+        var live=Button("Live-KI mit eigener Audiodatei",RunGenesisLive,"Verzögerte Live-Erkennung in überlappenden Abschnitten; separate lokale Wiedergabe.");
+        live.IsEnabled=flag && !_alignmentBusy && _settings.GenesisEnabled && _settings.GenesisTranscriptionEnabled && _settings.GenesisProfile!="Gaming";
+        Actions(stackPanel, button2, transcribe, smart, live, button3);
 		if (_alignmentPreview is not null)
 		{
 			LocalAlignmentService.Preview alignmentPreview = _alignmentPreview;
@@ -711,23 +740,102 @@ public partial class SettingsWindow : Window, IComponentConnector
 			}), Button("Enhanced LRC exportieren", () =>
 			{
 				ExportLocalAlignment();
-			}), Button("Für aktuellen Spotify-Titel bestätigen", () =>
+			}), Button(alignmentPreview.IsTranscription?"KI-Entwurf im Editor prüfen":"Für aktuellen Titel bestätigen", () =>
 			{
 				SaveAlignmentToCurrentSong();
 			}));
 		}
 	}
 
-	private async Task RunLocalAlignmentAsync()
+	private void RunGenesisLive()
+    {
+        if(_alignmentBusy || !_settings.GenesisEnabled || !_settings.GenesisTranscriptionEnabled || _settings.GenesisProfile=="Gaming")return;
+        var dialog=new Microsoft.Win32.OpenFileDialog{Title="Eigene, autorisierte Audiodatei für Live-KI",Filter="Audio|*.wav;*.mp3;*.flac;*.m4a;*.aac;*.ogg",CheckFileExists=true};
+        if(dialog.ShowDialog(this)!=true)return;
+        if(System.Windows.MessageBox.Show(this,"Die gewählte Datei wird lokal abgespielt. Bitte andere Musik vorher pausieren. Fortfahren?","GENESIS Live-KI",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        _alignmentBusy=true;
+        try{new GenesisLiveWindow(dialog.FileName,_alignmentLanguage,GenesisOptions.From(_settings),_host.ActivePalette){Owner=this}.ShowDialog();}
+        finally{_alignmentBusy=false;if(IsLoaded&&IsVisible)Select("Lyrics");}
+    }
+
+    private async Task InstallGenesisRuntime()
+    {
+        if(_alignmentBusy)return;
+        if(LocalAlignmentService.TryGetConfig(out _)){Status("Eine funktionierende Runtime ist bereits konfiguriert.");return;}
+        if(System.Windows.MessageBox.Show(this,"Python und KI-Pakete sowie zwei Sprachmodelle lokal installieren? Mehrere GB Download und Speicher sind erforderlich.","GENESIS Setup",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision","GenesisRuntime-"+Guid.NewGuid().ToString("N"));
+        string config=Path.Combine(SettingsStore.DirectoryPath,"alignment-engine.json");
+        _alignmentBusy=true;using var cts=new CancellationTokenSource();_alignmentCancel=cts;
+        try
+        {
+            if(File.Exists(config))throw new IOException("Vorhandene Runtime-Konfiguration wird nicht überschrieben. Bitte im Backup sichern und separat prüfen.");
+            await GenesisRuntimeInstaller.InstallAsync(root,config,new Progress<string>(s=>Status(s)),cts.Token);
+            Status("KI-Runtime installiert.");
+        }
+        catch(OperationCanceledException){Status("Setup abgebrochen.");}
+        catch(Exception ex){Status(ex.Message,true);SettingsStore.Log(ex);}
+        finally{_alignmentBusy=false;_alignmentCancel=null;if(IsLoaded&&IsVisible)Select("Lyrics");}
+    }
+
+    private async Task InstallGenesisCuda()
+    {
+        if(_alignmentBusy)return;
+        if(!LocalAlignmentService.TryGetConfig(out var env)||env==null){Status("Zuerst KI-Runtime installieren.",true);return;}
+        if(System.Windows.MessageBox.Show(this,"Optionale NVIDIA CUDA-12-Bibliotheken herunterladen (ca. 1 GB)? Keine Treiberänderung.","GENESIS GPU",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision","GenesisCuda12");
+        if(Directory.Exists(root)){Status("CUDA-Verzeichnis bereits vorhanden. GPU-Inferenz muss separat getestet werden.");return;}
+        _alignmentBusy=true;using var cts=new CancellationTokenSource();_alignmentCancel=cts;
+        try
+        {
+            await GenesisRuntimeInstaller.RunCudaSetup(env.Python,root,new Progress<string>(s=>Status(s)),cts.Token);
+            Status("CUDA-Bibliotheken installiert. GPU-Verarbeitung wird erst nach erfolgreicher Inferenz bestätigt.");
+        }
+        catch(OperationCanceledException){Status("CUDA-Setup abgebrochen.");}
+        catch(Exception ex){Status(ex.Message,true);SettingsStore.Log(ex);}
+        finally{_alignmentBusy=false;_alignmentCancel=null;if(IsLoaded&&IsVisible)Select("Lyrics");}
+    }
+
+    private async Task RunGenesisModelAction(string action,TextBlock info)
+    {
+        if(_alignmentBusy)return;
+        string model=_settings.GenesisModel;
+        if(action!="list" && model=="auto"){Status("Bitte ein konkretes Modell auswählen.",true);return;}
+        if(action=="remove" && System.Windows.MessageBox.Show(this,"Dieses lokale Modell entfernen? Bestehende Lyrics bleiben erhalten.","Modell entfernen",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        if(action=="download" && System.Windows.MessageBox.Show(this,"Modell aus dem öffentlichen Modell-Repository herunterladen und prüfen? Je nach Modell werden bis zu mehrere GB benötigt.","GENESIS Modell",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        _alignmentBusy=true;_alignmentCancel?.Dispose();using var cts=new CancellationTokenSource();_alignmentCancel=cts;
+        _genesisModelStatus="Modellverwaltung läuft ...";info.Text=_genesisModelStatus;
+        try
+        {
+            var options=GenesisOptions.From(_settings);
+            if(action=="list")options=options with {Profile="Balanced",GamingProtection=false};
+            _genesisModelStatus=await GenesisModelManager.RunAsync(action,model,options,new Progress<string>(s=>{_genesisModelStatus=s;info.Text=s;}),cts.Token);
+        }
+        catch(OperationCanceledException){_genesisModelStatus="Modelloperation abgebrochen.";}
+        catch(Exception ex){_genesisModelStatus=ex.Message;SettingsStore.Log(ex);}
+        finally{_alignmentBusy=false;_alignmentCancel=null;info.Text=_genesisModelStatus;if(IsLoaded&&IsVisible)Select("Lyrics");}
+    }
+
+    private async Task RunLocalAlignmentAsync(bool transcribe = false,bool smart=false)
 	{
 		if (_alignmentBusy)
 		{
 			return;
 		}
-		Microsoft.Win32.OpenFileDialog openFileDialog = new Microsoft.Win32.OpenFileDialog
+		if(!_settings.GenesisEnabled || _settings.GenesisProfile=="Gaming")return;
+        string target=_host.CurrentSongKeyForAi;
+        string plain=smart?_host.CurrentPlainLyricsForAi:"";
+        if(smart)
+        {
+            if(string.IsNullOrEmpty(target)){Status("Zuerst einen Song abspielen.",true);return;}
+            if(_host.CurrentLyricsQualityForAi is "Word" or "Line"){Status("Synchronisierte Lyrics sind bereits vorhanden; keine unnötige KI-Analyse.",true);return;}
+            transcribe=string.IsNullOrWhiteSpace(plain);
+        }
+        if(transcribe&&!_settings.GenesisTranscriptionEnabled || !transcribe&&!_settings.GenesisAlignmentEnabled){Status("Diese KI-Funktion ist deaktiviert.",true);return;}
+        if(!transcribe && _alignmentLanguage is "auto" or "ar"){Status("Forced Alignment: bitte Deutsch, Englisch, Französisch, Spanisch oder Italienisch wählen.",true);return;}
+        Microsoft.Win32.OpenFileDialog openFileDialog = new Microsoft.Win32.OpenFileDialog
 		{
 			Title = "Eigene, rechtmäßig nutzbare Audiodatei auswählen",
-			Filter = "Audio (WAV, MP3, FLAC, M4A)|*.wav;*.mp3;*.flac;*.m4a",
+			Filter = transcribe ? "Audio (WAV, MP3, FLAC, M4A, AAC, OGG)|*.wav;*.mp3;*.flac;*.m4a;*.aac;*.ogg" : "Audio (WAV, MP3, FLAC, M4A)|*.wav;*.mp3;*.flac;*.m4a",
 			CheckFileExists = true,
 			Multiselect = false
 		};
@@ -742,11 +850,12 @@ public partial class SettingsWindow : Window, IComponentConnector
 			CheckFileExists = true,
 			Multiselect = false
 		};
-		if (openFileDialog2.ShowDialog(this) != true)
+		if (!transcribe && !smart && openFileDialog2.ShowDialog(this) != true)
 		{
 			return;
 		}
-		_alignmentBusy = true;
+		_alignmentTargetKey=target;
+        _alignmentBusy = true;
 		_alignmentPreview = null;
 		_alignmentCancel?.Dispose();
 		_alignmentCancel = new CancellationTokenSource();
@@ -754,6 +863,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 		Select("Lyrics");
 		string fileName = openFileDialog.FileName;
 		string fileName2 = openFileDialog2.FileName;
+        string? ownTemp=null;
 		CancellationTokenSource current = _alignmentCancel;
 		Progress<string> progress = new Progress<string>((string value) =>
 		{
@@ -765,8 +875,18 @@ public partial class SettingsWindow : Window, IComponentConnector
 		});
 		try
 		{
-			_alignmentPreview = await LocalAlignmentService.AlignAsync(fileName, fileName2, _alignmentLanguage, progress, current.Token);
-			_alignmentStatus = "Fertig: " + _alignmentPreview.MatchedWords + " tatsächlich zugeordnete Wörter. Ergebnis zuerst prüfen.";
+			if(smart && !transcribe)
+            {
+                ownTemp=Path.Combine(Path.GetTempPath(),"charlivision-genesis-"+Guid.NewGuid().ToString("N")+".txt");
+                await File.WriteAllTextAsync(ownTemp,plain,current.Token);
+                fileName2=ownTemp;
+            }
+            var options=GenesisOptions.From(_settings);
+            _alignmentPreview = transcribe
+                ? await GenesisTranscription.RunAsync(fileName, _alignmentLanguage, progress, current.Token,options)
+                : await GenesisJobs.Run(options,ct=>Task.Run(()=>LocalAlignmentService.AlignAsync(fileName,fileName2,_alignmentLanguage,progress,ct),ct),current.Token);
+			_alignmentStatus = (_alignmentPreview.IsTranscription ? "KI-Entwurf: " : "Audioausrichtung: ") + _alignmentPreview.MatchedWords + " zeitlich zugeordnete Wörter. Ergebnis zuerst prüfen."
+                + (_alignmentPreview.IsTranscription ? $" Modell: {_alignmentPreview.ModelName} / {_alignmentPreview.InferenceDevice}. Unsichere Zeilen: {_alignmentPreview.UncertainLines.Count}" : "");
 		}
 		catch (OperationCanceledException)
 		{
@@ -779,7 +899,8 @@ public partial class SettingsWindow : Window, IComponentConnector
 		}
 		finally
 		{
-			_alignmentBusy = false;
+			try{if(ownTemp!=null && File.Exists(ownTemp))File.Delete(ownTemp);}catch(IOException ex){SettingsStore.Log(ex);}
+            _alignmentBusy = false;
 			if (_alignmentCancel == current)
 			{
 				_alignmentCancel = null;
@@ -828,7 +949,21 @@ public partial class SettingsWindow : Window, IComponentConnector
 		{
 			return;
 		}
-		string currentTrackForAlignment = _host.CurrentTrackForAlignment;
+		if (_alignmentPreview.IsTranscription)
+        {
+            if(!_host.ReviewGenesisLyrics(_alignmentTargetKey,_alignmentPreview,this))
+                Status("KI-Entwurf kann nicht zugeordnet werden: anderer Song, Dauer, vorhandene Wort-Lyrics oder offener Editor/Entwurf. Export bleibt möglich.",true);
+            else Status("KI-Entwurf im Editor prüfen und ausdrücklich speichern.");
+            return;
+        }
+        if(string.IsNullOrWhiteSpace(_alignmentTargetKey) || _host.CurrentSongKeyForAi!=_alignmentTargetKey ||
+            (_host.CurrentDurationForAi is double ms && Math.Abs(ms-_alignmentPreview.DurationMs)>5000))
+        {
+            Status("Song oder Audiodauer stimmt nicht mit der ursprünglichen Analyse überein.",true);
+            return;
+        }
+        if(_host.CurrentLyricsQualityForAi=="Word"){Status("Vorhandene hochwertige Wort-Lyrics bleiben erhalten.",true);return;}
+        string currentTrackForAlignment = _host.CurrentTrackForAlignment;
 		if (string.IsNullOrWhiteSpace(currentTrackForAlignment))
 		{
 			Status("Kein gültiger Spotify-Song für die Zuordnung erkannt.", warning: true);
@@ -836,7 +971,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 		else if (System.Windows.MessageBox.Show(this, "Sind die gewählte eigene Aufnahme und der eigene Text wirklich dieselbe Songversion wie der aktuell erkannte Titel?\n\n" + currentTrackForAlignment + "\n\nNur bei Übereinstimmung speichern.", "Wortzeiten zu Spotify-Titel zuordnen", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
 		{
 			string lyricsfile = _alignmentPreview.ToLyricsfile();
-			if (_host.ImportAlignedLyrics(lyricsfile))
+			if (_host.SaveEditedLyrics(_alignmentTargetKey,lyricsfile,"Word"))
 			{
 				Status("Lokale Wortzeitstempel diesem Song zugeordnet; Karaoke wird aktualisiert.");
 			}

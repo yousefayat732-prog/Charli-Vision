@@ -169,7 +169,11 @@ public partial class MainWindow : Window, IComponentConnector
 
 	internal ChromaticTokens DesignTokens => _chromatic.Tokens;
 
-	internal string CurrentTrackForAlignment
+	internal string CurrentSongKeyForAi => _songKey;
+    internal string CurrentPlainLyricsForAi => _lyricResult.PlainText ?? "";
+    internal string CurrentLyricsQualityForAi => _lyricResult.Quality;
+    internal double? CurrentDurationForAi => _lastTrack?.Duration?.TotalMilliseconds;
+    internal string CurrentTrackForAlignment
 	{
 		get
 		{
@@ -709,7 +713,22 @@ public partial class MainWindow : Window, IComponentConnector
 		}
 	}
 
-	internal void OpenLyricsEditor(Window? owner = null)
+	internal bool ReviewGenesisLyrics(string key,LocalAlignmentService.Preview preview,Window? owner)
+    {
+        if(_closing || _lastTrack==null || key!=_songKey || string.IsNullOrEmpty(key) ||
+            _lyricResult.Quality=="Word" || (CurrentDurationForAi is double ms && Math.Abs(ms-preview.DurationMs)>5000))return false;
+        if(_lyricsEditor!=null && _lyricsEditor.IsLoaded){_lyricsEditor.Activate();return false;}
+        if(LyricsEditorFiles.LoadDraft(SettingsStore.DirectoryPath,key)!=null)return false;
+        var lines=preview.ToLyricLines();
+        var result=new LyricResult(lines,"Ungepruefter KI-Entwurf; bitte korrigieren",true,"GENESIS AI","Word");
+        _lyricsEditor=new LyricsEditorWindow(this,key,result) {Title="GENESIS AI - Entwurf pruefen und erst dann speichern"};
+        if(owner!=null && owner.IsVisible)_lyricsEditor.Owner=owner;
+        _lyricsEditor.Closed+=(_,_)=>_lyricsEditor=null;
+        _lyricsEditor.Show();
+        return true;
+    }
+
+    internal void OpenLyricsEditor(Window? owner = null)
 	{
 		if (_closing || _lastTrack is null || string.IsNullOrWhiteSpace(_songKey))
 		{

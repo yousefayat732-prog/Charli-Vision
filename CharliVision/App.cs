@@ -138,7 +138,41 @@ public class App : Application
 			Shutdown();
 			return;
 		}
-		if (Array.Exists(e.Args, (string x) => x.Equals("--alignment-self-test", StringComparison.OrdinalIgnoreCase)))
+		if (e.Args.Contains("--genesis-runtime-qa") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
+        {
+            string report=Path.Combine(SettingsStore.DirectoryPath,"genesis-runtime-qa.txt");
+            try
+            {
+                string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision","GenesisCleanQA-"+Guid.NewGuid().ToString("N"));
+                string config=Path.Combine(root,"qa-config","alignment-engine.json");
+                Directory.CreateDirectory(SettingsStore.DirectoryPath);
+                File.WriteAllText(report,"RUNNING "+root);
+                object logGate=new();
+                Task.Run(()=>GenesisRuntimeInstaller.InstallAsync(root,config,new GenesisRuntimeInstaller.SynchronousProgress(s=>{lock(logGate){using var stream=new FileStream(report,FileMode.Append,FileAccess.Write,FileShare.Read);using var writer=new StreamWriter(stream);writer.WriteLine(s);}}),CancellationToken.None)).GetAwaiter().GetResult();
+                File.AppendAllText(report,Environment.NewLine+"PASS: "+config);
+                Shutdown(0);
+            }
+            catch(Exception ex){File.AppendAllText(report,Environment.NewLine+"FAIL: "+ex.Message);Shutdown(1);}
+            return;
+        }
+        if (e.Args.Contains("--genesis-smoke-test") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
+        {
+            try
+            {
+                string audio=Environment.GetEnvironmentVariable("CHARLI_GENESIS_TEST_AUDIO") ?? throw new InvalidOperationException("Missing owned test WAV.");
+                using var cts=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                var first=Task.Run(()=>GenesisTranscription.RunAsync(audio,"en",null,cts.Token,new GenesisOptions(GamingProtection:false))).GetAwaiter().GetResult();
+                var second=Task.Run(()=>GenesisTranscription.RunAsync(audio,"en",null,cts.Token,new GenesisOptions(GamingProtection:false))).GetAwaiter().GetResult();
+                int roundtrip=WordLyricsParser.ParseLyricsfile(first.ToLyricsfile()).Count;
+                bool pass=first.IsTranscription && first.HasWordTiming && first.MatchedWords>=5 && second.FromCache && roundtrip==first.Lines.Count;
+                File.WriteAllText(Path.Combine(SettingsStore.DirectoryPath,"genesis-smoke-test.txt"),
+                    $"PASS={pass}; WORDS={first.MatchedWords}; LINES={first.Lines.Count}; ROUNDTRIP={roundtrip}; CACHE={second.FromCache}");
+                Shutdown(pass?0:1);
+            }
+            catch(Exception ex){File.WriteAllText(Path.Combine(SettingsStore.DirectoryPath,"genesis-smoke-test.txt"),"FAIL: "+ex.Message);Shutdown(1);}
+            return;
+        }
+        if (Array.Exists(e.Args, (string x) => x.Equals("--alignment-self-test", StringComparison.OrdinalIgnoreCase)))
 		{
 			if (!LocalAlignmentSmokeTest.Run())
 			{

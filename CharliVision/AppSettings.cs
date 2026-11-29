@@ -38,6 +38,16 @@ public sealed class AppSettings
 	public bool CoverRotates { get; set; } = true;
 
 	public bool AutoLyricsSearch { get; set; } = true;
+    public bool GenesisEnabled { get; set; } = true;
+    public bool GenesisTranscriptionEnabled { get; set; } = true;
+    public bool GenesisAlignmentEnabled { get; set; } = true;
+    public string GenesisProfile { get; set; } = "Balanced";
+    public string GenesisModel { get; set; } = "auto";
+    public string GenesisDevice { get; set; } = "cpu";
+    public int GenesisThreads { get; set; } = 4;
+    public bool GenesisGamingProtection { get; set; } = true;
+    public bool GenesisUseCache { get; set; } = true;
+    public string GenesisSeparation { get; set; } = "auto";
 
 	public bool PlainLyricsReader { get; set; } = true;
 

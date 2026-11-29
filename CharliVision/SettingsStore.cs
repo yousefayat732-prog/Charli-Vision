@@ -41,6 +41,12 @@ public static class SettingsStore
     private static AppSettings Normalize(AppSettings settings)
 	{
         settings.MonitorPositions ??= new();
+        var genesis=GenesisOptions.From(settings);
+        settings.GenesisProfile=genesis.Profile;
+        settings.GenesisModel=genesis.Model;
+        settings.GenesisDevice=genesis.Device;
+        settings.GenesisSeparation=genesis.Separation;
+        settings.GenesisThreads=Math.Clamp(settings.GenesisThreads,1,4);
 		if (settings.Hotkeys == null)
 		{
 			Dictionary<string, string> dictionary = (settings.Hotkeys = new Dictionary<string, string>());

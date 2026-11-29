@@ -1,0 +1,7 @@
+# GENESIS AI — development checkpoint
+
+Not a production release. Existing RC3 is unchanged. The optional local ASR worker supports explicit local audio, CPU and CUDA inference, model choice, a live local-file preview, optional CPU Hybrid Demucs vocal comparison, and a native per-user runtime installer. No streaming capture or audio upload.
+
+Local GTX 1070 Ti CUDA inference passed using pinned NVIDIA wheel hashes and an app-local DLL directory. English and German singing recordings produced timed drafts with Tiny and Small; actual text errors remain, no accuracy guarantee. French recording download was rate limited. 159 existing self tests, GENESIS smoke test, and synthetic window/overlay tests passed before the latest QA logging fix. Strict build after fix: zero warnings/errors. Fresh runtime setup initially failed due to conflicting package indexes, then due to concurrent QA log writes; both were corrected, fresh setup retry not yet accepted. Full GPU acceleration of forced alignment, source separation and live preview is not established. Final release, full multilingual singing accuracy, long-duration performance and installation acceptance remain open.
+
+Test audio attribution (not distributed in this source branch): Bautsch, AuldLangSyne.ogg, CC0 1.0, https://commons.wikimedia.org/wiki/File:AuldLangSyne.ogg ; Gareth Hughes, Ein' Feste Burg.ogg, CC BY-SA 3.0, https://commons.wikimedia.org/wiki/File:Ein%27_Feste_Burg.ogg .
