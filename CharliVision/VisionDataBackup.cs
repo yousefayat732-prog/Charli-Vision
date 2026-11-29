@@ -16,8 +16,8 @@ internal static class VisionDataBackup
     private const long MaxTotalBytes = 512 * 1024 * 1024;
     private const int MaxFiles = 10000;
     private static readonly object Gate = new();
-    private static readonly string[] RootFiles = { "settings.json", "settings.json.last-good", "lyrics-sync.json", "alignment-engine.json" };
-    private static readonly string[] DataFolders = { "Lyrics", "LyricsCacheV10", "Profiles" };
+    private static readonly string[] RootFiles = { "settings.json", "settings.json.last-good", "lyrics-sync.json", "alignment-engine.json", "omnisync-index.json" };
+    private static readonly string[] DataFolders = { "Lyrics", "LyricsCacheV10", "Profiles", "GenesisResults" };
     private static readonly Regex GeneratedName = new(@"^vision-\d{8}-\d{6}-[0-9a-f]{32}\.zip$", RegexOptions.CultureInvariant);
     internal sealed record FileRecord(string Path, long Bytes, string Sha256);
     internal sealed record Manifest(int Schema, string Version, DateTimeOffset CreatedUtc, FileRecord[] Files);

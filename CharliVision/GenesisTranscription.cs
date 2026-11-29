@@ -12,11 +12,11 @@ internal static class GenesisTranscription
     private static readonly SemaphoreSlim Gate = new(1,1);
     internal static Task<LocalAlignmentService.Preview> RunAsync(string audio,string language,IProgress<string>? progress,CancellationToken cancellation,GenesisOptions? options=null)
     {
-        options ??= new GenesisOptions();
+        options = (options ?? new GenesisOptions()).Resolve();
         return GenesisJobs.Run(options,async token =>
         {
             try{return await RunCoreAsync(audio,language,progress,token,options);}
-            catch(InvalidOperationException ex) when(options.Device=="cuda" && (ex.Message.Contains("cublas",StringComparison.OrdinalIgnoreCase)||ex.Message.Contains("cudnn",StringComparison.OrdinalIgnoreCase)||ex.Message.Contains("CUDA",StringComparison.OrdinalIgnoreCase)))
+            catch(InvalidOperationException ex) when(options.Device=="cuda" && !token.IsCancellationRequested && (ex.Message.Contains("cublas",StringComparison.OrdinalIgnoreCase)||ex.Message.Contains("cudnn",StringComparison.OrdinalIgnoreCase)||ex.Message.Contains("CUDA",StringComparison.OrdinalIgnoreCase)||ex.Message.Contains("out of memory",StringComparison.OrdinalIgnoreCase)))
             {
                 progress?.Report("GPU-Inferenz nicht verfuegbar; sicherer CPU-Fallback.");
                 return await RunCoreAsync(audio,language,progress,token,options with {Device="cpu"});
@@ -37,19 +37,19 @@ internal static class GenesisTranscription
                     throw new InvalidDataException("Ungültige Audiodatei.");
                 string worker=Path.Combine(AppContext.BaseDirectory,"LocalAlignment","genesis_transcribe.py");
                 if(!File.Exists(worker))throw new FileNotFoundException("GENESIS KI-Worker fehlt.");
-                string root=Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1" ? Path.Combine(SettingsStore.DirectoryPath,"GenesisResults") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision","GenesisResults");
-                Directory.CreateDirectory(root);
+                string root=OmniDraftCache.Root;
+                OmniDraftCache.Prepare(root);
                 string hash;
                 using(var input=File.OpenRead(audio)) hash=Convert.ToHexString(await SHA256.HashDataAsync(input,cancellation));
                 string workerHash=Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(worker,cancellation)));
                 string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash+"|"+language+"|"+workerHash+"|"+options.Model+"|"+options.Profile+"|"+options.Device+"|"+options.Threads+"|"+options.Live+"|"+options.Separation)));
                 string cache=Path.Combine(root,key+".json");
-                if(options.UseCache && !options.Live && File.Exists(cache) && new FileInfo(cache).Length<=1000000)
+                if(options.UseCache && !options.Live && OmniDraftCache.Safe(cache) && new FileInfo(cache).Length<=1000000 && DateTime.UtcNow-File.GetLastWriteTimeUtc(cache)<TimeSpan.FromDays(30))
                 {
                     try
                     {
                         var cached=LocalAlignmentService.Parse(await File.ReadAllTextAsync(cache,cancellation),audio,"");
-                        if(cached.IsTranscription){progress?.Report("100 KI-Entwurf aus lokalem Cache");return cached with {FromCache=true};}
+                        if(cached.IsTranscription){File.SetLastWriteTimeUtc(cache,DateTime.UtcNow);progress?.Report("100 KI-Entwurf aus lokalem Cache");return cached with {FromCache=true};}
                     }
                     catch(OperationCanceledException){throw;}
                     catch(Exception ex){SettingsStore.Log(ex);}
@@ -92,7 +92,7 @@ internal static class GenesisTranscription
                     if(!result.IsTranscription)throw new InvalidDataException("Unbekannte KI-Ergebnisquelle.");
                     using(var input=File.OpenRead(audio))
                         if(Convert.ToHexString(await SHA256.HashDataAsync(input,token))!=hash)throw new IOException("Audiodatei wurde verändert.");
-                    if(options.UseCache)File.Move(output,cache,true);
+                    if(options.UseCache){if(File.Exists(cache)&&!OmniDraftCache.Safe(cache))throw new IOException("Linked cache file.");File.Move(output,cache,true);OmniDraftCache.Trim(root);}
                     return result;
                 }
                 finally

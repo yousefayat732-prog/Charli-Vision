@@ -169,7 +169,63 @@ public partial class MainWindow : Window, IComponentConnector
 
 	internal ChromaticTokens DesignTokens => _chromatic.Tokens;
 
-	internal string CurrentSongKeyForAi => _songKey;
+	private string _omniStatus="Bereit; automatische lokale KI nur nach Freigabe.";
+    private CancellationTokenSource? _omniJob;
+    private string _omniIdentity="";
+    private DateTimeOffset _omniRetryAfter=DateTimeOffset.MinValue;
+    internal string OmniStatus => _omniStatus;
+    internal void CancelOmni()
+    {
+        _omniJob?.Cancel();
+        _omniStatus="Automatische Analyse abgebrochen.";
+        _omniRetryAfter=DateTimeOffset.MaxValue;
+    }
+    internal void RetryOmni()
+    {
+        _omniRetryAfter=DateTimeOffset.MinValue;
+        if(_lastTrack!=null && _lyricsCancellation!=null)
+            BackgroundTask.Observe(TryOmniUpgradeAsync(_lastTrack,_displayKey,_lyricsCancellation.Token));
+    }
+    private async Task TryOmniUpgradeAsync(TrackState state,string identity,CancellationToken token)
+    {
+        if(!_settings.OmniEnabled||!_settings.OmniAutomaticAi||!_settings.GenesisEnabled||!_settings.AutoLyricsSearch||
+            _settings.OmniMusicFolders.Count==0||_closing||token.IsCancellationRequested||_displayKey!=identity||
+            OmniQuality.Rank(_lyricResult)>=5||_lyricResult.Status=="Instrumentaltitel"||_lyricsService.Library.HasImport(_songKey)||
+            _lyricsService.Library.SelectedId(_songKey)>0)return;
+        if(_omniJob!=null && _omniIdentity==identity && !_omniJob.IsCancellationRequested)return;
+        if(_omniIdentity==identity && DateTimeOffset.UtcNow<_omniRetryAfter)return;
+        if(_settings.GenesisProfile=="Gaming" || _settings.GenesisGamingProtection&&DisplayProbe.FullscreenForeground())
+        {
+            _omniIdentity=identity;_omniRetryAfter=DateTimeOffset.UtcNow.AddSeconds(20);
+            _omniStatus="Gaming-Schutz: Analyse pausiert.";return;
+        }
+        _omniRetryAfter=DateTimeOffset.UtcNow.AddMinutes(5);
+        _omniJob?.Cancel();
+        using var job=CancellationTokenSource.CreateLinkedTokenSource(token);
+        job.CancelAfter(TimeSpan.FromMinutes(15));
+        _omniJob=job;_omniIdentity=identity;
+        var options=new OmniResolver.Options(_settings.OmniMusicFolders.ToArray(),_settings.OmniRefreshIndex,
+            _settings.GenesisAlignmentEnabled,_settings.GenesisTranscriptionEnabled,_settings.OmniLanguage,GenesisOptions.From(_settings));
+        var current=_lyricResult;
+        var progress=new Progress<string>(s=>{if(_omniJob==job&&!job.IsCancellationRequested&&_displayKey==identity)_omniStatus=s;});
+        try
+        {
+            _omniStatus="Prüfe passende lokale Audiodatei";
+            var result=await Task.Run(()=>OmniResolver.UpgradeAsync(state,current,options,progress,job.Token),job.Token);
+            if(result==null||job.IsCancellationRequested||_closing||_displayKey!=identity||_omniJob!=job||
+                !_settings.OmniAutomaticAi||!_settings.OmniEnabled||!_settings.GenesisEnabled||
+                !_settings.OmniMusicFolders.SequenceEqual(options.Roots)||_lyricsService.Library.HasImport(_songKey)||
+                _lyricsService.Library.SelectedId(_songKey)>0||!OmniQuality.Prefer(_lyricResult,result))return;
+            _lyricResult=result;_lines=result.Lines;_plainLyrics="";_activeLyricIndex=-100;
+            _lyricsPipelineState="AiDraft";_lyricsLastError="";_omniRetryAfter=DateTimeOffset.MaxValue;
+            UpdateLyrics();
+        }
+        catch(OperationCanceledException){if(_omniJob==job && _omniRetryAfter!=DateTimeOffset.MaxValue){_omniStatus="Analyse abgebrochen oder Gaming-Schutz aktiv.";_omniRetryAfter=DateTimeOffset.UtcNow.AddSeconds(30);}}
+        catch(Exception ex){if(_omniJob==job)_omniStatus="Lokale KI nicht verfügbar: "+ex.Message;SettingsStore.Log(ex);}
+        finally{if(_omniJob==job)_omniJob=null;}
+    }
+
+    internal string CurrentSongKeyForAi => _songKey;
     internal string CurrentPlainLyricsForAi => _lyricResult.PlainText ?? "";
     internal string CurrentLyricsQualityForAi => _lyricResult.Quality;
     internal double? CurrentDurationForAi => _lastTrack?.Duration?.TotalMilliseconds;
@@ -564,12 +620,15 @@ public partial class MainWindow : Window, IComponentConnector
 		try
 		{
 			_lyricsPipelineState = "Loading";
+            _lyricsService.ConfigureOmni(_settings);
 			LyricResult lyricResult = await Task.Run(() => _lyricsService.GetAsync(state.Title, state.Artist, state.Album, state.Duration, token, force), token);
 			if (token.IsCancellationRequested || _closing || _displayKey != identity)
 			{
 				return;
 			}
-			_lyricsPipelineState = lyricResult.Quality switch
+			if(OmniQuality.Rank(_lyricResult)>OmniQuality.Rank(lyricResult) && !_lyricsService.Library.HasImport(_songKey))
+                return;
+            _lyricsPipelineState = lyricResult.Quality switch
 			{
 				"Word" => "WordSynced", 
 				"Line" => "LineSynced", 
@@ -599,10 +658,11 @@ public partial class MainWindow : Window, IComponentConnector
 					}
 				}
 				else if (lyricResult.Quality == "Plain" && _lyricsService.LastCacheHit && !force && _settings.AutoLyricsSearch)
-				{
-					BackgroundTask.Observe(RefreshCachedPlainAsync(state, identity, token));
-				}
-				return;
+                {
+                    BackgroundTask.Observe(RefreshCachedPlainAsync(state, identity, token));
+                }
+                BackgroundTask.Observe(TryOmniUpgradeAsync(state,identity,token));
+                return;
 			}
 			UpdateLyrics();
 			if (!lyricResult.Lines.Any((LyricLine line) =>
@@ -612,19 +672,20 @@ public partial class MainWindow : Window, IComponentConnector
 			}))
 			{
 				LyricResult? lyricResult2 = await Task.Run(() => _lyricsService.TryUpgradeWordsAsync(state.Title, state.Artist, state.Album, state.Duration, token), token);
-				if (lyricResult2 != null && !token.IsCancellationRequested && !_closing && _displayKey == identity)
+				if (lyricResult2 != null && !token.IsCancellationRequested && !_closing && _displayKey == identity && OmniQuality.Prefer(_lyricResult,lyricResult2) && !_lyricsService.Library.HasImport(_songKey))
 				{
 					_lyricResult = lyricResult2;
 					_lines = lyricResult2.Lines;
 					_activeLyricIndex = -100;
 					UpdateLyrics();
-				}
-			}
-		}
-		catch (OperationCanceledException)
-		{
-		}
-		catch (Exception ex2)
+                }
+                BackgroundTask.Observe(TryOmniUpgradeAsync(state,identity,token));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex2)
 		{
 			SettingsStore.Log(ex2);
 			if (token.IsCancellationRequested || !(_displayKey == identity))
@@ -1071,6 +1132,7 @@ public partial class MainWindow : Window, IComponentConnector
 		TitleRegion.Visibility = Visibility.Collapsed;
 		LyricsUnavailable.Visibility = Visibility.Collapsed;
 		LyricsUnavailable.Text = "";
+        OmniDraftLabel.Visibility=Visibility.Collapsed;
 		LyricsStack.Visibility = Visibility.Visible;
 		PlainLyricsReader.Visibility = Visibility.Collapsed;
 		PlainLyricsText.Text = "";
@@ -1153,6 +1215,7 @@ public partial class MainWindow : Window, IComponentConnector
 			PlainLyricsReader.Visibility = Visibility.Collapsed;
 			LyricsStack.Visibility = Visibility.Visible;
 			TitleRegion.Visibility = ((!_lyricMotion.HasVisibleText) ? Visibility.Collapsed : Visibility.Visible);
+            OmniDraftLabel.Visibility=_lyricResult.Source.StartsWith("OMNISYNC",StringComparison.Ordinal)?Visibility.Visible:Visibility.Collapsed;
 		}
 		_lyricMotion.Tick(totalSeconds);
 		if (lastLyricPosition.HasValue)
@@ -1294,6 +1357,11 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			_lastOcclusionProbe = totalSeconds;
 			_fullyOccluded = _desktop.IsFullyOccluded();
+            if(_settings.OmniAutomaticAi && _settings.OmniEnabled && _settings.GenesisEnabled && _playing &&
+                _lastTrack!=null && _lyricsCancellation!=null && _omniJob==null && _omniIdentity==_displayKey &&
+                DateTimeOffset.UtcNow>=_omniRetryAfter && _omniRetryAfter!=DateTimeOffset.MaxValue &&
+                OmniQuality.Rank(_lyricResult)<2 && !_fullscreenActive)
+                BackgroundTask.Observe(TryOmniUpgradeAsync(_lastTrack,_displayKey,_lyricsCancellation.Token));
             if (_settings.SmartBackgroundContrast && _settings.LyricsTextColor=="Auto" && !_settings.HighContrastLyrics && !_fullyOccluded)
             {
                 if (_smartContrast.Sample(new WindowInteropHelper(this).Handle)) _forceThemeRefresh=true;

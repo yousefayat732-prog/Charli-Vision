@@ -55,6 +55,22 @@ internal static class GenesisRuntimeInstaller
     {
         return Execute(python,new[]{"-I","-B","-u",Path.Combine(AppContext.BaseDirectory,"LocalAlignment","genesis_cuda_setup.py"),root},Path.GetDirectoryName(python)!,progress,token);
     }
+    internal static void ActivateConfig(string staged,string config)
+    {
+        var raw=File.ReadAllText(staged);
+        using var j=JsonDocument.Parse(raw);
+        foreach(string name in new[]{"python","worker"})
+        {
+            string path=j.RootElement.GetProperty(name).GetString()??"";
+            if(!Path.IsPathFullyQualified(path)||!File.Exists(path))throw new InvalidDataException("Invalid replacement runtime.");
+        }
+        string cache=j.RootElement.GetProperty("cache").GetString()??"";
+        if(!Path.IsPathFullyQualified(cache)||!Directory.Exists(cache))throw new InvalidDataException("Replacement model cache missing.");
+        if(File.Exists(config))
+            File.Replace(staged,config,config+".rollback-"+Guid.NewGuid().ToString("N"),true);
+        else File.Move(staged,config);
+    }
+
     internal static async Task InstallAsync(string root,string config,IProgress<string>? progress,CancellationToken token)
     {
         if(Directory.Exists(root)||File.Exists(root)||File.Exists(config))throw new IOException("Existing runtime and config will not be overwritten.");

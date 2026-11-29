@@ -138,7 +138,19 @@ public class App : Application
 			Shutdown();
 			return;
 		}
-		if (e.Args.Contains("--genesis-runtime-qa") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
+		if(e.Args.Contains("--omni-coverage50") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
+        {
+            bool success=Task.Run(OmniCoverage50.RunAsync).GetAwaiter().GetResult();
+            Shutdown(success?0:1);return;
+        }
+        if (e.Args.Contains("--omnisync-smoke-test") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
+        {
+            string folder=Environment.GetEnvironmentVariable("CHARLI_OMNI_TEST_FOLDER") ?? throw new InvalidOperationException("Missing QA folder");
+            string report=Path.Combine(SettingsStore.DirectoryPath,"omnisync-smoke-test.txt");
+            bool success=Task.Run(()=>OmniSmokeTest.RunAsync(folder,report)).GetAwaiter().GetResult();
+            Shutdown(success?0:1);return;
+        }
+        if (e.Args.Contains("--genesis-runtime-qa") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
         {
             string report=Path.Combine(SettingsStore.DirectoryPath,"genesis-runtime-qa.txt");
             try
@@ -220,7 +232,9 @@ public class App : Application
 			Shutdown();
 			return;
 		}
-		base.OnStartup(e);
+		try{OmniRestore.ApplyPending(SettingsStore.DirectoryPath);}
+        catch(Exception ex){SettingsStore.Log(ex);}
+        base.OnStartup(e);
 		if (!Array.Exists(e.Args, (string x) => x.StartsWith("--settings-preview", StringComparison.OrdinalIgnoreCase)) && !Array.Exists(e.Args, (string x) => x.Equals("--glass-capture", StringComparison.OrdinalIgnoreCase)) && !Array.Exists(e.Args, (string x) => x.Equals("--glass-capture-sync", StringComparison.OrdinalIgnoreCase)) && !Array.Exists(e.Args, (string x) => x.StartsWith("--settings-capture", StringComparison.OrdinalIgnoreCase)))
 		{
 			return;

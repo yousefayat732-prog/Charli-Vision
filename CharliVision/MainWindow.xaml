@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Window x:Class="CharliVision.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:CharliVision" Title="Charli Vision" Icon="/CharliVision.ico" Width="980" Height="380" WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="#00FFFFFF" ShowInTaskbar="False" Focusable="False">
   <Viewbox Stretch="Uniform">
     <Grid Width="980" Height="380" Background="#00FFFFFF">
@@ -23,6 +23,9 @@
         <ScrollViewer Name="PlainLyricsReader" Height="298" VerticalAlignment="Center" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" IsHitTestVisible="False" Visibility="Collapsed">
           <TextBlock Name="PlainLyricsText" Text="" FontSize="22" FontFamily="Segoe UI Variable Display,Segoe UI" FontWeight="Medium" TextWrapping="Wrap" Foreground="#FFF2F6FC" Margin="0,0,8,0" />
         </ScrollViewer>
+        <Border x:Name="OmniDraftLabel" Visibility="Collapsed" IsHitTestVisible="False" VerticalAlignment="Bottom" HorizontalAlignment="Right" CornerRadius="7" Background="#D927323E" Padding="8,4" Margin="0,0,4,3">
+          <TextBlock Text="KI-Entwurf · ungeprüft" Foreground="#FFF0F5FC" FontSize="12"/>
+        </Border>
         <TextBlock Name="LyricsUnavailable" Visibility="Collapsed" Foreground="#E5EAF0" FontSize="17" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center" Margin="20" IsHitTestVisible="False" Opacity=".78" />
       </Grid>
     </Grid>

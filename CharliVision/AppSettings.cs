@@ -39,6 +39,15 @@ public sealed class AppSettings
 
 	public bool AutoLyricsSearch { get; set; } = true;
     public bool GenesisEnabled { get; set; } = true;
+    public bool OmniEnabled { get; set; } = true;
+    public bool OmniAutomaticAi { get; set; }
+    public bool OmniRefreshIndex { get; set; } = true;
+    public bool OmniOnlineWordUpgrade { get; set; } = true;
+    public bool OmniLrclib { get; set; } = true;
+    public bool OmniBetter { get; set; } = true;
+    public bool OmniOvh { get; set; } = true;
+    public List<string> OmniMusicFolders { get; set; } = new();
+    public string OmniLanguage { get; set; } = "auto";
     public bool GenesisTranscriptionEnabled { get; set; } = true;
     public bool GenesisAlignmentEnabled { get; set; } = true;
     public string GenesisProfile { get; set; } = "Balanced";

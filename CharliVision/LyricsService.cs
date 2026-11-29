@@ -44,6 +44,12 @@ public sealed class LyricsService : IDisposable
 	private DateTimeOffset _ovhRetryAfter;
 
 	private DateTimeOffset _betterLyricsRetryAfter;
+    private volatile bool _enableLrclib=true,_enableBetter=true,_enableOvh=true,_extraWords;
+    internal void ConfigureOmni(AppSettings s)
+    {
+        _enableLrclib=s.OmniLrclib;_enableBetter=s.OmniBetter;_enableOvh=s.OmniOvh;
+        _extraWords=s.OmniEnabled&&s.OmniOnlineWordUpgrade;
+    }
 
 	private readonly LyricsLibrary _library;
 
@@ -289,7 +295,7 @@ public sealed class LyricsService : IDisposable
 	{
 		LyricResult? best = null;
 		bool lrclibError = false;
-		if (DateTimeOffset.UtcNow >= _lrclibRetryAfter)
+		if (_enableLrclib && DateTimeOffset.UtcNow >= _lrclibRetryAfter)
 		{
 			int num = _library.SelectedId(key);
 			if (num > 0)
@@ -332,7 +338,7 @@ public sealed class LyricsService : IDisposable
 					lrclibError = true;
 				}
 			}
-			if (DateTimeOffset.UtcNow >= _lrclibRetryAfter)
+			if (_enableLrclib && DateTimeOffset.UtcNow >= _lrclibRetryAfter)
 			{
 				try
 				{
@@ -458,7 +464,7 @@ public sealed class LyricsService : IDisposable
 		{
 			return best;
 		}
-		if (DateTimeOffset.UtcNow >= _betterLyricsRetryAfter)
+		if (_enableBetter && DateTimeOffset.UtcNow >= _betterLyricsRetryAfter)
 		{
 			try
 			{
@@ -485,7 +491,7 @@ public sealed class LyricsService : IDisposable
 		{
 			return best;
 		}
-		if (DateTimeOffset.UtcNow >= _ovhRetryAfter && VersionKey(title).Length == 0)
+		if (_enableOvh && DateTimeOffset.UtcNow >= _ovhRetryAfter && VersionKey(title).Length == 0)
 		{
 			try
 			{
@@ -514,7 +520,7 @@ public sealed class LyricsService : IDisposable
 		{
 			return best;
 		}
-		if (DateTimeOffset.UtcNow >= _ovhRetryAfter && VersionKey(title).Length == 0)
+		if (_enableOvh && DateTimeOffset.UtcNow >= _ovhRetryAfter && VersionKey(title).Length == 0)
 		{
 			try
 			{
@@ -680,7 +686,11 @@ public sealed class LyricsService : IDisposable
 
 	private async Task<JsonDocument?> FetchJson(string url, string provider, CancellationToken token)
 	{
-		using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url);
+		if(provider=="LRCLIB"&&!_enableLrclib || provider=="Better Lyrics"&&!_enableBetter || provider=="lyrics.ovh"&&!_enableOvh)
+            throw new ProviderCooldownException();
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));token=deadline.Token;
+        using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url);
 		using HttpResponseMessage response = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token);
 		if (response.StatusCode == HttpStatusCode.NotFound)
 		{
@@ -1066,7 +1076,22 @@ public sealed class LyricsService : IDisposable
 		}
 	}
 
-	public async Task<LyricResult?> TryUpgradeWordsAsync(string title, string artist, string album, TimeSpan? duration, CancellationToken token)
+	public async Task<LyricResult?> TryUpgradeWordsAsync(string title,string artist,string album,TimeSpan? duration,CancellationToken token)
+    {
+        var result=_enableLrclib?await TryLrclibWordUpgradeAsync(title,artist,album,duration,token):null;
+        if(result!=null||!_extraWords||!_enableBetter||DateTimeOffset.UtcNow<_betterLyricsRetryAfter||_library.HasImport(SongKey(title,artist,album,duration))||_library.SelectedId(SongKey(title,artist,album,duration))>0)return result;
+        await _requests.WaitAsync(token);
+        try
+        {
+            var better=await SearchBetterLyricsCacheAsync(title,artist,album,duration,token);
+            if(better?.Quality=="Word"){Remember(SongKey(title,artist,album,duration),better);return better;}
+        }
+        catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
+        catch(Exception ex){_betterLyricsRetryAfter=DateTimeOffset.UtcNow.AddSeconds(60);SettingsStore.Log(ex);}
+        finally{_requests.Release();}
+        return null;
+    }
+    private async Task<LyricResult?> TryLrclibWordUpgradeAsync(string title, string artist, string album, TimeSpan? duration, CancellationToken token)
 	{
 		string key = SongKey(title, artist, album, duration);
 		if (_library.SelectedId(key) > 0)

@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -41,6 +42,8 @@ public static class SettingsStore
     private static AppSettings Normalize(AppSettings settings)
 	{
         settings.MonitorPositions ??= new();
+        settings.OmniMusicFolders=(settings.OmniMusicFolders??new()).Where(p=>!string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+        if(settings.OmniLanguage is not ("en" or "de" or "fr" or "es" or "it" or "ar" or "auto"))settings.OmniLanguage="auto";
         var genesis=GenesisOptions.From(settings);
         settings.GenesisProfile=genesis.Profile;
         settings.GenesisModel=genesis.Model;

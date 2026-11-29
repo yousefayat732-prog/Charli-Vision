@@ -12,11 +12,20 @@ namespace CharliVision;
 internal sealed record GenesisOptions(string Profile="Balanced",string Model="auto",string Device="cpu",int Threads=4,bool GamingProtection=true,bool UseCache=true,bool Live=false,string Separation="auto")
 {
     internal static GenesisOptions From(AppSettings s) => new(
-        s.GenesisProfile is "Eco" or "Balanced" or "Maximum Quality" or "Gaming" ? s.GenesisProfile : "Balanced",
+        s.GenesisProfile is "Eco" or "Balanced" or "Maximum Quality" or "Gaming" or "Automatic" ? s.GenesisProfile : "Balanced",
         GenesisModelManager.Models.Contains(s.GenesisModel) ? s.GenesisModel : "auto",
         s.GenesisDevice is "cpu" or "cuda" ? s.GenesisDevice : "cpu",
         s.GenesisProfile=="Eco" ? Math.Min(2,Math.Clamp(s.GenesisThreads,1,4)) : Math.Clamp(s.GenesisThreads,1,4),
         s.GenesisGamingProtection,s.GenesisUseCache,Separation:s.GenesisSeparation is "off" or "auto" or "always" ? s.GenesisSeparation : "auto");
+
+    internal GenesisOptions Resolve()
+    {
+        if(Profile!="Automatic")return this;
+        long available=GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+        bool low=available<4L*1024*1024*1024 || Environment.ProcessorCount<4;
+        return this with {Profile=low?"Eco":"Balanced",Model="auto",Threads=low?Math.Min(2,Threads):Math.Min(4,Threads),
+            Separation=low?"off":Separation};
+    }
 }
 
 internal static class GenesisJobs

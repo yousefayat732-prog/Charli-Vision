@@ -650,16 +650,71 @@ public partial class SettingsWindow : Window, IComponentConnector
 		{
 			_settings.HighContrastLyrics = v;
 		}, "Bessere Lesbarkeit vor hellen und dunklen Wallpapers.");
-		BuildLocalAlignmentSection();
+		BuildOmniSection();
+        BuildLocalAlignmentSection();
 	}
 
-	private void BuildLocalAlignmentSection()
+	private bool _omniIndexBusy;
+    private string _omniIndexStatus="";
+    private CancellationTokenSource? _omniIndexCancel;
+    private void BuildOmniSection()
+    {
+        var card=Card("◈  OMNISYNC · UNIVERSAL LYRICS","Automatische Suche und KI nur mit autorisierten lokalen Audiodateien. Keine Aufnahme von Spotify oder anderen geschützten Streams.");
+        Toggle(card,"OMNISYNC aktivieren",_settings.OmniEnabled,v=>{_settings.OmniEnabled=v;if(!v)_host.CancelOmni();else _host.RetryOmni();});
+        Toggle(card,"Automatische lokale KI",_settings.OmniAutomaticAi,v=>{
+            if(v && System.Windows.MessageBox.Show(this,"Nur eigene oder für KI-Analyse ausdrücklich autorisierte Audiodateien und Begleittexte in den freigegebenen Ordnern verarbeiten?","OMNISYNC",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes){_settings.OmniAutomaticAi=false;Select("Lyrics");return;}
+            _settings.OmniAutomaticAi=v;if(v)_host.RetryOmni();else _host.CancelOmni();
+        });
+        Toggle(card,"Musikindex automatisch aktualisieren",_settings.OmniRefreshIndex,v=>_settings.OmniRefreshIndex=v);
+        Toggle(card,"Zusätzliche Online-Wortzeitstempel suchen",_settings.OmniOnlineWordUpgrade,v=>_settings.OmniOnlineWordUpgrade=v);
+        Toggle(card,"LRCLIB Netzwerksuche",_settings.OmniLrclib,v=>_settings.OmniLrclib=v);
+        Toggle(card,"Better Lyrics Netzwerksuche (Cache)",_settings.OmniBetter,v=>_settings.OmniBetter=v);
+        Toggle(card,"lyrics.ovh Netzwerksuche",_settings.OmniOvh,v=>_settings.OmniOvh=v);
+        Choice(card,"Sprache für lokale KI",new[]{("Automatisch (Transkription)","auto"),("Deutsch","de"),("English","en"),("Français","fr"),("Español","es"),("Italiano","it"),("العربية","ar")},_settings.OmniLanguage,v=>_settings.OmniLanguage=v);
+        var folders=new System.Windows.Controls.ListBox { ItemsSource=_settings.OmniMusicFolders.ToArray(),MaxHeight=115,MinHeight=36 };
+        card.Children.Add(folders);
+        var status=Text(_omniIndexStatus+" | "+_host.OmniStatus+"\n"+OmniDraftCache.Summary()+"\n"+_host.GetLiveDiagnostics(),12,muted:true);
+        status.TextWrapping=TextWrapping.Wrap;card.Children.Add(status);
+        Actions(card,Button("Musikordner hinzufügen",()=>{
+            var picker=new Microsoft.Win32.OpenFolderDialog{Title="Ordner mit eigenen / autorisierten Audiodateien"};
+            if(picker.ShowDialog(this)!=true)return;
+            string path=picker.FolderName;
+            if(!OmniMusicIndex.SafeFolder(path)||_settings.OmniMusicFolders.Count>=20){Status("Ordner ungültig oder Limit erreicht.",true);return;}
+            if(!_settings.OmniMusicFolders.Contains(path,StringComparer.OrdinalIgnoreCase))_settings.OmniMusicFolders.Add(path);
+            SaveSoon();Select("Lyrics");BackgroundTask.Observe(RefreshOmniIndex());
+        }),Button("Ausgewählten Ordner entfernen",()=>{
+            if(folders.SelectedItem is string path){_host.CancelOmni();_settings.OmniMusicFolders.Remove(path);SaveSoon();Select("Lyrics");BackgroundTask.Observe(RefreshOmniIndex());}
+        }));
+        Actions(card,Button("Index aktualisieren",()=>BackgroundTask.Observe(RefreshOmniIndex())),
+            Button("Status prüfen",()=>{_omniIndexStatus="Index: "+OmniMusicIndex.Read().Files.Length+" Dateien";Select("Lyrics");}),
+            Button("Aktuellen Song analysieren",()=>_host.RetryOmni()),
+            Button("Abbrechen",()=>{_omniIndexCancel?.Cancel();_host.CancelOmni();}));
+    }
+
+    private async Task RefreshOmniIndex()
+    {
+        if(_omniIndexBusy)return;
+        _omniIndexBusy=true;using var cts=new CancellationTokenSource();_omniIndexCancel=cts;
+        try
+        {
+            _omniIndexStatus="Indexierung läuft";Status(_omniIndexStatus);
+            var roots=_settings.OmniMusicFolders.ToArray();
+            var index=await Task.Run(()=>OmniMusicIndex.RefreshAsync(roots,cts.Token),cts.Token);
+            _omniIndexStatus=$"{index.Files.Length} passende Metadatensätze · {index.Scanned} geprüft · {index.Errors} Fehler"+(index.Truncated?" · Limit erreicht":"");
+            Status(_omniIndexStatus);_host.RetryOmni();
+        }
+        catch(OperationCanceledException){_omniIndexStatus="Indexierung abgebrochen.";}
+        catch(Exception ex){_omniIndexStatus=ex.Message;SettingsStore.Log(ex);}
+        finally{_omniIndexBusy=false;_omniIndexCancel=null;if(IsLoaded&&IsVisible)Select("Lyrics");}
+    }
+
+    private void BuildLocalAlignmentSection()
 	{
 		StackPanel stackPanel = Card("◉  GENESIS AI & LYRICS · LOKALE KI-WORTSYNCHRONISATION", "Eigene Audiodateien: Lokale Analyse nur ausdrücklich ausgewählter eigener oder autorisierter Audiodateien. Kein Streaming-Mitschnitt und kein Audio-Upload.");
         Toggle(stackPanel,"GENESIS AI aktivieren",_settings.GenesisEnabled,v=>{_settings.GenesisEnabled=v;Select("Lyrics");});
         Toggle(stackPanel,"Lokale KI-Transkription",_settings.GenesisTranscriptionEnabled,v=>_settings.GenesisTranscriptionEnabled=v);
         Toggle(stackPanel,"KI-Synchronisierung vorhandener Texte",_settings.GenesisAlignmentEnabled,v=>_settings.GenesisAlignmentEnabled=v);
-        Choice(stackPanel,"KI-Performance",new[]{("Eco","Eco"),("Balanced","Balanced"),("Maximum Quality","Maximum Quality"),("Gaming","Gaming")},_settings.GenesisProfile,v=>{_settings.GenesisProfile=v;Select("Lyrics");});
+        Choice(stackPanel,"KI-Performance",new[]{("Eco","Eco"),("Balanced","Balanced"),("Maximum Quality","Maximum Quality"),("Gaming","Gaming"),("Automatic","Automatic")},_settings.GenesisProfile,v=>{_settings.GenesisProfile=v;Select("Lyrics");});
         Choice(stackPanel,"Modell",GenesisModelManager.Models.Select(m=>(m,m)),_settings.GenesisModel,v=>_settings.GenesisModel=v);
         Choice(stackPanel,"Inferenz (Transkription)",new[]{("CPU (empfohlen)","cpu"),("CUDA mit CPU-Fallback","cuda")},_settings.GenesisDevice,v=>_settings.GenesisDevice=v);
         Slider(stackPanel,"CPU-Threads",_settings.GenesisThreads,1,4,1,"",v=>_settings.GenesisThreads=(int)v);
@@ -668,7 +723,9 @@ public partial class SettingsWindow : Window, IComponentConnector
         Toggle(stackPanel,"Gaming-Schutz",_settings.GenesisGamingProtection,v=>_settings.GenesisGamingProtection=v,"Bricht laufende KI-Jobs bei erkannter fremder Vollbildanwendung ab.");
         Toggle(stackPanel,"KI-Ergebnisse dauerhaft zwischenspeichern",_settings.GenesisUseCache,v=>_settings.GenesisUseCache=v);
         Actions(stackPanel,Button("KI-Runtime installieren",()=>BackgroundTask.Observe(InstallGenesisRuntime())),
-            Button("CUDA-Bibliotheken installieren",()=>BackgroundTask.Observe(InstallGenesisCuda())));
+            Button("CUDA-Bibliotheken installieren",()=>BackgroundTask.Observe(InstallGenesisCuda())),
+            Button("Runtime neu aufbauen",()=>BackgroundTask.Observe(InstallGenesisRuntime(true))),
+            Button("Runtime deaktivieren",()=>BackgroundTask.Observe(DeactivateGenesisRuntime())));
         var modelInfo=Text(_genesisModelStatus,12,muted:true);
         modelInfo.TextWrapping=TextWrapping.Wrap;
         stackPanel.Children.Add(modelInfo);
@@ -758,23 +815,52 @@ public partial class SettingsWindow : Window, IComponentConnector
         finally{_alignmentBusy=false;if(IsLoaded&&IsVisible)Select("Lyrics");}
     }
 
-    private async Task InstallGenesisRuntime()
+    private async Task InstallGenesisRuntime(bool repair=false)
     {
         if(_alignmentBusy)return;
-        if(LocalAlignmentService.TryGetConfig(out _)){Status("Eine funktionierende Runtime ist bereits konfiguriert.");return;}
+        if(!repair&&LocalAlignmentService.TryGetConfig(out _)){Status("Eine funktionierende Runtime ist bereits konfiguriert.");return;}
         if(System.Windows.MessageBox.Show(this,"Python und KI-Pakete sowie zwei Sprachmodelle lokal installieren? Mehrere GB Download und Speicher sind erforderlich.","GENESIS Setup",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
         string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision","GenesisRuntime-"+Guid.NewGuid().ToString("N"));
         string config=Path.Combine(SettingsStore.DirectoryPath,"alignment-engine.json");
         _alignmentBusy=true;using var cts=new CancellationTokenSource();_alignmentCancel=cts;
         try
         {
-            if(File.Exists(config))throw new IOException("Vorhandene Runtime-Konfiguration wird nicht überschrieben. Bitte im Backup sichern und separat prüfen.");
-            await GenesisRuntimeInstaller.InstallAsync(root,config,new Progress<string>(s=>Status(s)),cts.Token);
+            _host.CancelOmni();
+            await GenesisJobs.Run(new GenesisOptions(GamingProtection:false),async ct=>
+            {
+                string staged=config+".candidate-"+Guid.NewGuid().ToString("N");
+                try
+                {
+                    await GenesisRuntimeInstaller.InstallAsync(root,staged,new Progress<string>(s=>Status(s)),ct);
+                    await Task.Run(()=>GenesisRuntimeInstaller.ActivateConfig(staged,config),ct);
+                    return true;
+                }
+                finally{if(File.Exists(staged))File.Delete(staged);}
+            },cts.Token);
             Status("KI-Runtime installiert.");
         }
         catch(OperationCanceledException){Status("Setup abgebrochen.");}
         catch(Exception ex){Status(ex.Message,true);SettingsStore.Log(ex);}
         finally{_alignmentBusy=false;_alignmentCancel=null;if(IsLoaded&&IsVisible)Select("Lyrics");}
+    }
+
+    private async Task DeactivateGenesisRuntime()
+    {
+        if(_alignmentBusy)return;
+        if(System.Windows.MessageBox.Show(this,"KI-Runtime deaktivieren? Dateien und Modelle werden zur Wiederherstellung behalten.","GENESIS",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        _host.CancelOmni();_alignmentBusy=true;
+        try
+        {
+            await GenesisJobs.Run(new GenesisOptions(GamingProtection:false),ct=>Task.Run(()=>
+            {
+                string path=Path.Combine(SettingsStore.DirectoryPath,"alignment-engine.json");
+                if(File.Exists(path))File.Move(path,path+".disabled-"+Guid.NewGuid().ToString("N"));
+                return true;
+            },ct),CancellationToken.None);
+            _settings.GenesisEnabled=false;SaveSoon();Status("Runtime deaktiviert. Modelle und Konfiguration sind gesichert.");
+        }
+        catch(Exception ex){Status(ex.Message,true);SettingsStore.Log(ex);}
+        finally{_alignmentBusy=false;if(IsLoaded&&IsVisible)Select("Lyrics");}
     }
 
     private async Task InstallGenesisCuda()
@@ -1362,6 +1448,21 @@ public partial class SettingsWindow : Window, IComponentConnector
             }
             catch (Exception ex) { SettingsStore.Log(ex); backupStatus.Text = "Wiederherstellung fehlgeschlagen: " + ex.Message; }
             finally { backupBusy = false; }
+        }));
+        Actions(backupCard,Button("Backup beim nächsten Start übernehmen",async ()=>
+        {
+            if(backupBusy)return;
+            var picker=new Microsoft.Win32.OpenFileDialog{Filter="Charli Vision Backup|*.zip",CheckFileExists=true};
+            if(picker.ShowDialog(this)!=true)return;
+            if(System.Windows.MessageBox.Show(this,"Geprüfte Daten beim nächsten Start übernehmen? Vorhandene Dateien werden vorher gesichert. KI-Audiofreigaben müssen erneut bestätigt werden.","Wiederherstellung",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+            backupBusy=true;
+            try
+            {
+                await Task.Run(()=>OmniRestore.Stage(picker.FileName,SettingsStore.DirectoryPath));
+                backupStatus.Text="Backup geprüft und für nächsten Start vorgemerkt. Schließe Charli Vision normal und starte es neu.";
+            }
+            catch(Exception ex){SettingsStore.Log(ex);backupStatus.Text=ex.Message;}
+            finally{backupBusy=false;}
         }));
         StackPanel stackPanel2 = Card("DIAGNOSE & HILFE", "Charli Vision benötigt keine kostenpflichtigen API-Keys.");
 		stackPanel2.Children.Add(Text(_host.GetLiveDiagnostics(), 12, muted: true));
