@@ -1,7 +1,7 @@
 name: OMNISYNC candidate validation and packaging
 on:
   push:
-    branches: [feature/v12.1-project-omnisync]
+    branches: [feature/v12.1-project-omnisync, feature/v12.2-finality-work]
   workflow_dispatch:
 permissions:
   contents: read
@@ -76,3 +76,4 @@ jobs:
           name: omnisync-self-test-report
           path: ${{ env.APPDATA }}/CharliVision-Reconstructed-QA/self-test.txt
           if-no-files-found: warn
+
