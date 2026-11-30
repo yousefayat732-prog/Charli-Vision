@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import shutil
+import tempfile
 from pathlib import Path
 import sys
 os.environ["HF_HUB_DISABLE_TELEMETRY"]="1"
@@ -14,6 +15,40 @@ def status(p,msg): print(f"PROGRESS\t{p}\t{msg}",flush=True)
 def local(model,root):
     try:return snapshot(model,root,verify=False)
     except (OSError,ValueError):return None
+def download_verified_file(download,repo,filename,revision,root,entry):
+    """Repair a corrupt pinned snapshot from a separate verified download."""
+    root=Path(root).resolve()
+    expected=root/("models--"+repo.replace("/","--"))/"snapshots"/revision/filename
+    options={"revision":revision,"cache_dir":root,"token":False}
+    path=Path(download(repo,filename,**options))
+    if path.absolute()!=expected or expected.parent.resolve()!=expected.parent:
+        raise ValueError("Unexpected pinned download path")
+    try:
+        verify_file(path,entry)
+        return path
+    except (OSError,ValueError):
+        # A forced download in the same Windows cache can keep its old
+        # snapshot pointer. Fetch in a new directory and verify before replace.
+        with tempfile.TemporaryDirectory(prefix="repair-",dir=root) as stage:
+            fresh=Path(download(repo,filename,revision=revision,cache_dir=stage,token=False,force_download=True))
+            if not fresh.resolve(strict=True).is_relative_to(Path(stage).resolve()):
+                raise ValueError("Replacement escapes temporary cache")
+            verify_file(fresh,entry)
+            if expected.parent.resolve()!=expected.parent:
+                raise ValueError("Snapshot path changed during repair")
+            temp=None
+            try:
+                with tempfile.NamedTemporaryFile(dir=expected.parent,prefix=".repair-",delete=False) as out:
+                    temp=Path(out.name)
+                    with fresh.open("rb") as source:
+                        shutil.copyfileobj(source,out)
+                verify_file(temp,entry)
+                os.replace(temp,expected)
+                verify_file(expected,entry)
+            finally:
+                if temp is not None and temp.exists():temp.unlink()
+        return expected
+
 def run(a):
     from genesis_runtime_policy import require_runtime
     require_runtime()
@@ -43,8 +78,7 @@ def run(a):
         done=0
         for filename,entry in files.items():
             status(int(done/total*90),"Download "+filename)
-            p=Path(hf_hub_download(repo,filename,revision=info["revision"],cache_dir=root,token=False))
-            verify_file(p,entry)
+            download_verified_file(hf_hub_download,repo,filename,info["revision"],root,entry)
             done+=entry["size"]
         snapshot(a.model,root)
         status(100,"Pinned model files verified")

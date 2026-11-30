@@ -76,7 +76,8 @@ def decode_stereo_bounded(audio):
     import av
     import numpy as np
     path=Path(audio).resolve(strict=True)
-    if path.suffix.lower() not in {".wav",".mp3",".flac",".m4a",".aac",".ogg"} or not 0<path.stat().st_size<=250*1024*1024:
+    from genesis_audio_input import FORMATS
+    if path.suffix.lower() not in FORMATS or not 0<path.stat().st_size<=250*1024*1024:
         raise ValueError("Invalid local audio")
     frames=[];count=0
     from genesis_audio_input import open_local_audio

@@ -7,7 +7,8 @@ from genesis_runtime_policy import require_runtime
 require_runtime()
 import av
 
-EXT={".mp3",".wav",".flac",".m4a",".aac",".ogg",".opus",".wma"}
+from genesis_audio_input import FORMATS
+EXT=frozenset(FORMATS)
 MAX_FILES=10000
 MAX_SIZE=250*1024*1024
 

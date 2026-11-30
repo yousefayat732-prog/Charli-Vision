@@ -27,6 +27,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python LocalAlignment/test_alignment_model_security.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python LocalAlignment/test_model_download_repair.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify vocal model integrity checks
         shell: pwsh
         run: |
@@ -111,6 +113,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Installed runtime policy failed' }
           & $python -I tools/Test-GenesisNativeRuntime.py
           if ($LASTEXITCODE -ne 0) { throw 'Native runtime smoke test failed' }
+          & $python -I tools/Test-GenesisAudioFormats.py
+          if ($LASTEXITCODE -ne 0) { throw 'Local audio format regression failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

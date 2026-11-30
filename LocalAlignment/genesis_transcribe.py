@@ -133,7 +133,8 @@ def run(args):
     require_runtime()
     audio=Path(args.audio).resolve(strict=True)
     output=Path(args.output).resolve()
-    if audio.suffix.lower() not in {".wav",".mp3",".flac",".m4a",".aac",".ogg"}:raise ValueError("Unsupported local audio format")
+    from genesis_audio_input import FORMATS
+    if audio.suffix.lower() not in FORMATS:raise ValueError("Unsupported local audio format")
     if output==audio or not 0<audio.stat().st_size<=250*1024*1024:raise ValueError("Invalid input or output")
     import numpy as np
     from faster_whisper import WhisperModel

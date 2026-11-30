@@ -17,7 +17,9 @@ from difflib import SequenceMatcher
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 
-SUPPORTED_AUDIO = {".wav", ".mp3", ".flac", ".m4a"}
+from genesis_audio_input import FORMATS
+
+SUPPORTED_AUDIO = frozenset(FORMATS)
 SUPPORTED_TEXT = {".txt", ".lrc"}
 MAX_DURATION_SEC = 8 * 60
 MAX_AUDIO_BYTES = 250 * 1024 * 1024
@@ -96,7 +98,7 @@ def independent_text_similarity(asr, samples, lines, language):
 
 def validate_paths(audio: Path, lyrics: Path, output: Path, cache: Path) -> None:
     if audio.suffix.lower() not in SUPPORTED_AUDIO or not audio.is_file():
-        raise ValueError("Audio must be an existing WAV, MP3, FLAC or M4A file")
+        raise ValueError("Audio must be an existing supported local audio file")
     if lyrics.suffix.lower() not in SUPPORTED_TEXT or not lyrics.is_file():
         raise ValueError("Lyrics must be an existing local TXT or LRC file")
     if audio.stat().st_size <= 0 or audio.stat().st_size > MAX_AUDIO_BYTES:
