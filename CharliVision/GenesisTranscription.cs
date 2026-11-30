@@ -79,7 +79,7 @@ internal static class GenesisTranscription
                 string workerHash=Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(worker,cancellation)));
                 string vocalWorker=Path.Combine(AppContext.BaseDirectory,"LocalAlignment","genesis_vocals.py");
                 string vocalHash=File.Exists(vocalWorker)?Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(vocalWorker,cancellation))):"missing";
-                string? modelState=ModelStateFingerprint(env.Cache);
+                string? modelState=options.UseCache && !options.Live ? ModelStateFingerprint(env.Cache) : null;
                 bool cacheable=options.UseCache && !options.Live && modelState!=null;
                 string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash+"|"+language+"|"+workerHash+"|"+vocalHash+"|"+modelState+"|"+options.Model+"|"+options.Profile+"|"+options.Device+"|"+options.Threads+"|"+options.Live+"|"+options.Separation)));
                 string cache=Path.Combine(root,key+".json");
@@ -88,7 +88,7 @@ internal static class GenesisTranscription
                     try
                     {
                         var cached=LocalAlignmentService.Parse(await File.ReadAllTextAsync(cache,cancellation),audio,"");
-                        if(cached.IsTranscription){File.SetLastWriteTimeUtc(cache,DateTime.UtcNow);progress?.Report("100 KI-Entwurf aus lokalem Cache");return cached with {FromCache=true};}
+                        if(cached.IsTranscription && ModelStateFingerprint(env.Cache)==modelState){File.SetLastWriteTimeUtc(cache,DateTime.UtcNow);progress?.Report("100 KI-Entwurf aus lokalem Cache");return cached with {FromCache=true};}
                     }
                     catch(OperationCanceledException){throw;}
                     catch(Exception ex){SettingsStore.Log(ex);}
@@ -146,3 +146,4 @@ internal static class GenesisTranscription
         finally{Gate.Release();}
     }
 }
+
