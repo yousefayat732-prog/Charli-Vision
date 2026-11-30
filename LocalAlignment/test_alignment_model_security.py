@@ -32,5 +32,34 @@ class Checkpoints(unittest.TestCase):
         with self.assertRaises(ValueError):
             security.entry_for("../unknown")
 
+class AlignmentExport(unittest.TestCase):
+    def test_missing_first_word_never_invents_line_start(self):
+        from align_audio import export_alignment
+        rows=[{"source_index":2,"word":"second","start":1.0,"end":1.5,"score":0.8},
+              {"source_index":3,"word":"next","start":2.0,"end":2.5,"score":0.8}]
+        lines,uncertain,good,exported,total=export_alignment(["first second","next"],rows,3)
+        self.assertEqual([x["text"] for x in lines],["next"])
+        self.assertEqual((uncertain,good,exported,total),([1],2,1,3))
+    def test_punctuation_is_not_an_extra_spoken_word(self):
+        from align_audio import export_alignment
+        rows=[{"source_index":1,"word":"hello","start":0.2,"end":0.5,"score":0.8},
+              {"source_index":2,"word":"world","start":0.6,"end":0.9,"score":0.8}]
+        lines,uncertain,good,exported,total=export_alignment(["hello - world !"],rows,2)
+        self.assertEqual("".join(w["text"] for w in lines[0]["words"]),"hello - world !")
+        self.assertEqual((uncertain,good,exported,total),([],2,2,2))
+    def test_invalid_scores_and_overlaps_are_not_exported(self):
+        from align_audio import export_alignment
+        rows=[{"source_index":1,"word":"first","start":0.2,"end":0.8,"score":0.8},
+              {"source_index":2,"word":"second","start":0.5,"end":0.9,"score":0.8},
+              {"source_index":3,"word":"third","start":1.0,"end":1.3,"score":float("nan")}]
+        lines,uncertain,good,exported,total=export_alignment(["first second third"],rows,2)
+        self.assertEqual(lines[0]["words"],[])
+        self.assertEqual((uncertain,good,exported,total),([1],1,0,3))
+    def test_duplicate_index_rejected(self):
+        from align_audio import export_alignment
+        row={"source_index":1,"word":"first","start":0.2,"end":0.8,"score":0.8}
+        with self.assertRaisesRegex(ValueError,"Duplicate alignment index"):
+            export_alignment(["first"],[row,row],2)
+
 if __name__=="__main__":
     unittest.main()

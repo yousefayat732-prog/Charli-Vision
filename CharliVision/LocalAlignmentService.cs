@@ -240,7 +240,7 @@ public static class LocalAlignmentService
 		}
 		using FileStream source = File.OpenRead(audio);
 		using FileStream source2 = File.OpenRead(lyrics);
-		string s = "cv-alignment-asr-v2|" + Convert.ToHexString(SHA256.HashData(source)) + "|" + Convert.ToHexString(SHA256.HashData(source2)) + "|" + language;
+		string s = "cv-alignment-ctc-v3|" + Convert.ToHexString(SHA256.HashData(source)) + "|" + Convert.ToHexString(SHA256.HashData(source2)) + "|" + language;
 		string text = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
 		return Path.Combine(path, text + ".json");
 	}

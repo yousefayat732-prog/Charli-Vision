@@ -135,54 +135,7 @@ def run(args: argparse.Namespace) -> int:
            and w.get("end") >= w.get("start")
     ]
     progress("Prüfe tatsächliche Wort-Zeitstempel", 88)
-    # Strict monotonic token matching. Unmatched text is NOT assigned invented times.
-    by_index = {w["source_index"]:w for w in aligned}
-    lines = []
-    uncertain = []
-    good = 0
-    exported = 0
-    total = 0
-    for line_no, line in enumerate(text_lines, 1):
-        segments = re.findall(r"\S+\s*", line)
-        words = []
-        bad = False
-        for token in segments:
-            token_id = normalized(token)
-            if not token_id:
-                continue
-            total += 1
-            word = by_index.get(total)
-            if word is None:
-                bad = True
-                continue
-            candidate = normalized(word.get("word", ""))
-            if candidate != token_id:
-                # Do not attach an unrelated sung word to a lyric token.
-                bad = True
-                continue
-            score = float(word.get("score") or 0)
-            start = float(word["start"])
-            end = float(word["end"])
-            if not 0 <= start <= end <= duration + 0.1 or score < 0.20:
-                bad = True
-                continue
-            words.append({
-                "text": token,
-                "start_ms": int(round(start * 1000)),
-                "end_ms": int(round(end * 1000)),
-                "score": round(score, 3),
-            })
-            good += 1
-        if words:
-            # Only word-sync a line when every token has a verified match.
-            current = {
-                "text": line, "start_ms": words[0]["start_ms"],
-                "words": words if not bad and len(words) == len(segments) else [],
-            }
-            lines.append(current)
-            exported += len(current["words"])
-        if bad or len(words) != len(segments):
-            uncertain.append(line_no)
+    lines, uncertain, good, exported, total = export_alignment(text_lines, aligned, duration)
     if not lines or good < 2:
         raise ValueError("No reliable alignment found; check language, text and audio")
     coverage = round(exported / max(1, total), 4)
@@ -206,6 +159,64 @@ def run(args: argparse.Namespace) -> int:
     progress("Fertig: echte Wortzeitstempel gespeichert", 100)
     print("RESULT\t" + str(out_path), flush=True)
     return 0
+
+def export_alignment(text_lines, aligned, duration):
+    """Export only measured line starts and complete, ordered word groups."""
+    import math
+    by_index = {}
+    for word in aligned:
+        index = word["source_index"]
+        if index in by_index:
+            raise ValueError("Duplicate alignment index")
+        by_index[index] = word
+    lines, uncertain = [], []
+    good = exported = total = 0
+    last_end = 0.0
+    for line_no, line in enumerate(text_lines, 1):
+        # Punctuation-only tokens have no acoustic span. Attach their text to
+        # an adjacent lexical token without counting them as spoken words.
+        segments, prefix = [], ""
+        for token in re.findall(r"\S+\s*", line):
+            if normalized(token):
+                segments.append(prefix + token)
+                prefix = ""
+            elif segments:
+                segments[-1] += token
+            else:
+                prefix += token
+        if not segments:
+            continue
+        words = []
+        first_start = None
+        for position, token in enumerate(segments):
+            total += 1
+            word = by_index.get(total)
+            if word is None or normalized(word.get("word", "")) != normalized(token):
+                continue
+            score = float(word.get("score") or 0)
+            start, end = float(word["start"]), float(word["end"])
+            if not (math.isfinite(score) and 0.20 <= score <= 1.0 and
+                    0 <= last_end <= start < end <= duration):
+                continue
+            last_end = end
+            start_ms, end_ms = round(start * 1000), round(end * 1000)
+            if start_ms >= end_ms:
+                continue
+            if position == 0:
+                first_start = start_ms
+            words.append({"text": token, "start_ms": start_ms,
+                          "end_ms": end_ms, "score": round(score, 3)})
+            good += 1
+        complete = len(words) == len(segments)
+        if first_start is not None:
+            current = {"text": line, "start_ms": first_start,
+                       "words": words if complete else []}
+            lines.append(current)
+            exported += len(current["words"])
+        if not complete:
+            uncertain.append(line_no)
+    return lines, uncertain, good, exported, total
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Offline alignment with user-owned local audio")
