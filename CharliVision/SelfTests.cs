@@ -56,6 +56,27 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("Lyrics: forced refresh retains better in-memory lyrics after provider failure", () =>
+        {
+            string root = Path.Combine(Path.GetTempPath(), "vision-lyrics-refresh-" + Guid.NewGuid().ToString("N"));
+            bool available = true;
+            try
+            {
+                using var transport = new StubLyricsHttp((req, ct) =>
+                {
+                    if (available && req.RequestUri?.AbsolutePath == "/api/get")
+                        return Task.FromResult(StubLyricsHttp.Json("{\"trackName\":\"Refresh Example\",\"artistName\":\"Test Artist\",\"albumName\":\"Test Album\",\"duration\":180,\"syncedLyrics\":\"[00:01.00]Sample line\"}"));
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                });
+                using var service = new LyricsService(transport, new LyricsLibrary(root));
+                var first = Task.Run(() => service.GetAsync("Refresh Example", "Test Artist", "Test Album", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+                available = false;
+                var refresh = Task.Run(() => service.GetAsync("Refresh Example", "Test Artist", "Test Album", TimeSpan.FromSeconds(180), CancellationToken.None, force: true)).GetAwaiter().GetResult();
+                var cached = Task.Run(() => service.GetAsync("Refresh Example", "Test Artist", "Test Album", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+                return first.Quality == "Line" && refresh.Quality == "Line" && cached.Quality == "Line" && cached.Lines[0].Text == "Sample line";
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        });
         Check("Lyrics: rate-limit cooldown honors Retry-After and rejects expired deadlines", () =>
         {
             var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);

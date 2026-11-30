@@ -276,6 +276,14 @@ public sealed class LyricsService : IDisposable
 			LyricResult lyricResult3 = await SearchAsync(title, artist, album, duration, key, token);
 			token.ThrowIfCancellationRequested();
 			LastLookupMs = watch.Elapsed.TotalMilliseconds;
+			lock (_lock)
+			{
+				if (_cache.TryGetValue(key, out CacheEntry? previous) && previous.Expires > DateTimeOffset.UtcNow &&
+					(persisted is null || QualityScore(previous.Value.Quality) > QualityScore(persisted.Quality)))
+				{
+					persisted = previous.Value;
+				}
+			}
 			if (persisted is not null && QualityScore(persisted.Quality) > QualityScore(lyricResult3.Quality))
 			{
 				LastCacheHit = true;
