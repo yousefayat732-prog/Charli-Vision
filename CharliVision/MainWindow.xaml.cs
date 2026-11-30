@@ -173,6 +173,7 @@ public partial class MainWindow : Window, IComponentConnector
     private CancellationTokenSource? _omniJob;
     private string _omniIdentity="";
     private DateTimeOffset _omniRetryAfter=DateTimeOffset.MinValue;
+    private int _omniAttempts;
     internal string OmniStatus => _omniStatus;
     internal void CancelOmni()
     {
@@ -182,6 +183,7 @@ public partial class MainWindow : Window, IComponentConnector
     }
     internal void RetryOmni()
     {
+        _omniAttempts=0;
         _omniRetryAfter=DateTimeOffset.MinValue;
         if(_lastTrack!=null && _lyricsCancellation!=null)
             BackgroundTask.Observe(TryOmniUpgradeAsync(_lastTrack,_displayKey,_lyricsCancellation.Token));
@@ -194,12 +196,20 @@ public partial class MainWindow : Window, IComponentConnector
             _lyricsService.Library.SelectedId(_songKey)>0)return;
         if(_omniJob!=null && _omniIdentity==identity && !_omniJob.IsCancellationRequested)return;
         if(_omniIdentity==identity && DateTimeOffset.UtcNow<_omniRetryAfter)return;
+        if(_omniIdentity!=identity)_omniAttempts=0;
+        if(_omniAttempts>=3)
+        {
+            _omniStatus="Automatische Analyse nach drei Versuchen pausiert. Manuell erneut versuchen.";
+            _omniRetryAfter=DateTimeOffset.MaxValue;
+            return;
+        }
         if(_settings.GenesisProfile=="Gaming" || _settings.GenesisGamingProtection&&DisplayProbe.FullscreenForeground())
         {
             _omniIdentity=identity;_omniRetryAfter=DateTimeOffset.UtcNow.AddSeconds(20);
             _omniStatus="Gaming-Schutz: Analyse pausiert.";return;
         }
         _omniRetryAfter=DateTimeOffset.UtcNow.AddMinutes(5);
+        _omniAttempts++;
         _omniJob?.Cancel();
         using var job=CancellationTokenSource.CreateLinkedTokenSource(token);
         job.CancelAfter(TimeSpan.FromMinutes(15));
@@ -220,9 +230,20 @@ public partial class MainWindow : Window, IComponentConnector
             _lyricsPipelineState="AiDraft";_lyricsLastError="";_omniRetryAfter=DateTimeOffset.MaxValue;
             UpdateLyrics();
         }
-        catch(OperationCanceledException){if(_omniJob==job && _omniRetryAfter!=DateTimeOffset.MaxValue){_omniStatus="Analyse abgebrochen oder Gaming-Schutz aktiv.";_omniRetryAfter=DateTimeOffset.UtcNow.AddSeconds(30);}}
+        catch(OperationCanceledException){if(_omniJob==job && _omniRetryAfter!=DateTimeOffset.MaxValue){if(!token.IsCancellationRequested && _settings.GenesisGamingProtection && DisplayProbe.FullscreenForeground())_omniAttempts=Math.Max(0,_omniAttempts-1);_omniStatus="Analyse abgebrochen oder Gaming-Schutz aktiv.";_omniRetryAfter=DateTimeOffset.UtcNow.AddSeconds(30);}}
         catch(Exception ex){if(_omniJob==job)_omniStatus="Lokale KI nicht verfügbar: "+ex.Message;SettingsStore.Log(ex);}
-        finally{if(_omniJob==job)_omniJob=null;}
+        finally
+        {
+            if(_omniJob==job)
+            {
+                _omniJob=null;
+                if(_omniAttempts>=3 && _omniRetryAfter!=DateTimeOffset.MaxValue)
+                {
+                    _omniRetryAfter=DateTimeOffset.MaxValue;
+                    _omniStatus+=" Automatische Wiederholung pausiert; manuell erneut versuchen.";
+                }
+            }
+        }
     }
 
     internal string CurrentSongKeyForAi => _songKey;

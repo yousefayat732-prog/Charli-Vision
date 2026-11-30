@@ -56,6 +56,28 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("OMNISYNC automatic retries stop after three attempts and can be reset", () =>
+        {
+            var host = new MainWindow();
+            var type = typeof(MainWindow); const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var settings = (AppSettings)(type.GetField("_settings", flags)?.GetValue(host) ?? throw new InvalidOperationException("Settings unavailable"));
+            settings.OmniEnabled = true; settings.OmniAutomaticAi = true; settings.GenesisEnabled = true; settings.AutoLyricsSearch = true;
+            settings.OmniMusicFolders = new List<string> { Path.GetTempPath() };
+            string id = "retry-test";
+            void Set(string field, object value) => (type.GetField(field, flags) ?? throw new InvalidOperationException(field)).SetValue(host, value);
+            Set("_displayKey", id); Set("_omniIdentity", id); Set("_omniAttempts", 3); Set("_omniRetryAfter", DateTimeOffset.MinValue);
+            var state = new TrackState("Sample Song", "Sample Artist", "Sample Album", true, null, TimeSpan.FromSeconds(180));
+            var method = type.GetMethod("TryOmniUpgradeAsync", flags) ?? throw new InvalidOperationException("Retry method unavailable");
+            ((Task)(method.Invoke(host, new object[] { state, id, CancellationToken.None }) ?? throw new InvalidOperationException())).GetAwaiter().GetResult();
+            if (!host.OmniStatus.Contains("drei Versuchen", StringComparison.Ordinal)) return false;
+            if ((DateTimeOffset)(type.GetField("_omniRetryAfter", flags)?.GetValue(host) ?? DateTimeOffset.MinValue) != DateTimeOffset.MaxValue) return false;
+            host.RetryOmni();
+            if ((int)(type.GetField("_omniAttempts", flags)?.GetValue(host) ?? -1) != 0) return false;
+            settings.GenesisProfile = "Gaming";
+            ((Task)(method.Invoke(host, new object[] { state, id, CancellationToken.None }) ?? throw new InvalidOperationException())).GetAwaiter().GetResult();
+            return host.OmniStatus.Contains("Gaming-Schutz", StringComparison.Ordinal) &&
+                   (int)(type.GetField("_omniAttempts", flags)?.GetValue(host) ?? -1) == 0;
+        });
         Check("Playback clock: two-hour simulated timeline has no cumulative drift", () =>
         {
             var clock = new PrecisionPlaybackClock();
