@@ -79,7 +79,8 @@ def decode_stereo_bounded(audio):
     if path.suffix.lower() not in {".wav",".mp3",".flac",".m4a",".aac",".ogg"} or not 0<path.stat().st_size<=250*1024*1024:
         raise ValueError("Invalid local audio")
     frames=[];count=0
-    with av.open(str(path)) as container:
+    from genesis_audio_input import open_local_audio
+    with open_local_audio(path) as container:
         if not container.streams.audio or (container.duration and container.duration/av.time_base>480):
             raise ValueError("Invalid audio duration")
         resampler=av.audio.resampler.AudioResampler(format="s16p",layout="stereo",rate=44100)

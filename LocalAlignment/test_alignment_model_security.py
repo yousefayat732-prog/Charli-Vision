@@ -79,5 +79,37 @@ class IndependentTextCheck(unittest.TestCase):
     def test_both_wrong_still_fail(self):
         self.assertEqual(self.score("wrong","unrelated","hello world"),(0.0,[False,True]))
 
+class LocalAudioGuard(unittest.TestCase):
+    def test_only_handle_and_allowed_demuxer_reach_av(self):
+        from genesis_audio_input import open_local_audio
+        from contextlib import contextmanager
+        @contextmanager
+        def fake_open(stream, **kwargs):
+            self.assertEqual(stream.read(), b"test")
+            self.assertEqual(kwargs["format"], "mov")
+            self.assertEqual(kwargs["options"]["protocol_whitelist"], "file")
+            self.assertEqual(kwargs["options"]["enable_drefs"], "0")
+            with self.assertRaises(PermissionError):
+                kwargs["io_open"]("external", 0, {})
+            yield "fake"
+        with tempfile.TemporaryDirectory() as root:
+            path=pathlib.Path(root)/"audio.m4a"
+            path.write_bytes(b"test")
+            with patch.dict(sys.modules,{"av":types.SimpleNamespace(open=fake_open)}):
+                with open_local_audio(path) as value:
+                    self.assertEqual(value,"fake")
+    def test_invalid_or_empty_input_never_reaches_av(self):
+        from genesis_audio_input import open_local_audio
+        with tempfile.TemporaryDirectory() as root:
+            unknown=pathlib.Path(root)/"audio.m3u"
+            unknown.write_bytes(b"test")
+            empty=pathlib.Path(root)/"empty.wav"
+            empty.touch()
+            with patch.dict(sys.modules,{"av":types.SimpleNamespace()}):
+                for path in (unknown,empty):
+                    with self.assertRaises(ValueError):
+                        with open_local_audio(path):
+                            self.fail("unexpected decoder invocation")
+
 if __name__=="__main__":
     unittest.main()

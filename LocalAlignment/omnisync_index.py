@@ -16,7 +16,8 @@ def linked(p):
     return stat.S_ISLNK(s.st_mode) or bool(getattr(s,"st_file_attributes",0)&0x400)
 
 def inspect(p,s):
-    with av.open(str(p)) as c:
+    from genesis_audio_input import open_local_audio
+    with open_local_audio(p) as c:
         if not c.streams.audio or c.duration is None:return None
         duration=c.duration/av.time_base
         if not 1<=duration<=480:return None

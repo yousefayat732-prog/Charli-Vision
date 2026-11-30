@@ -21,7 +21,8 @@ def decode_bounded(audio):
     import numpy as np
     parts=[]
     count=0
-    with av.open(str(audio)) as container:
+    from genesis_audio_input import open_local_audio
+    with open_local_audio(audio) as container:
         if not container.streams.audio:raise ValueError("No audio stream")
         if container.duration and container.duration/av.time_base>480:raise ValueError("Audio must be at most eight minutes")
         resampler=av.audio.resampler.AudioResampler(format="s16",layout="mono",rate=16000)
