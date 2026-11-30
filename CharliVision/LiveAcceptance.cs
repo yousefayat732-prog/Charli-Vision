@@ -16,8 +16,8 @@ internal static class LiveAcceptance
     internal static bool Requested => Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1" &&
         Array.Exists(Environment.GetCommandLineArgs(),arg=>arg=="--infinity-live-qa");
 
-    internal static bool MeetsTarget(double active,int tracks)=>active>=3600 && tracks>=30;
-    internal static bool ShouldFinish(double active,int tracks,double elapsed)=>MeetsTarget(active,tracks)||elapsed>=7200;
+    internal static bool MeetsTarget(double active,int tracks)=>active>=7200 && tracks>=30;
+    internal static bool ShouldFinish(double active,int tracks,double elapsed)=>MeetsTarget(active,tracks)||elapsed>=14400;
     internal static void Start(Application app)
     {
         if(!Requested)throw new InvalidOperationException("Live QA requires isolated QA data.");
@@ -44,11 +44,11 @@ internal static class LiveAcceptance
             File.WriteAllText(temp,JsonSerializer.Serialize(new {
                 Status=status, StartedUtc=DateTimeOffset.UtcNow.AddSeconds(-watch.Elapsed.TotalSeconds),
                 ElapsedSeconds=watch.Elapsed.TotalSeconds, VisiblePlayingSeconds=active,
-                RequiredVisibleSeconds=3600, DistinctTracks=tracks.Count, RequiredTracks=30,
+                RequiredVisibleSeconds=7200, DistinctTracks=tracks.Count, RequiredTracks=30,
                 Samples=sampleCount, ValidClockSamples=clockValid, SynchronizedSeconds=synced,
                 LyricsVisibleSeconds=lyrics, WorstSampleP95Ms=worstP95,WorstSampleP99Ms=worstP99,
                 InitialRamBytes=startRam,MaxRamBytes=maxRam,CpuSeconds=(current.TotalProcessorTime-startCpu).TotalSeconds,
-                Measurement="WPF render callbacks; visible foreground window; no audio recording or song titles."
+                Measurement="WPF render callbacks; active, open and not minimized window (may be occluded); no audio recording or song titles; no independent lyric verification."
             },new JsonSerializerOptions{WriteIndented=true}));
             File.Move(temp,report,true);
         }
