@@ -102,17 +102,7 @@ jobs:
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw 'Clean runtime install failed' }
           $last = Get-Content $report -Tail 1
-          if ($last -notmatch '^PASS: (.+)
-          path: ${{ runner.temp }}/vision-packages
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: omnisync-self-test-report
-          path: ${{ env.APPDATA }}/CharliVision-Reconstructed-QA/self-test.txt
-          if-no-files-found: warn
-
-) { throw 'Runtime installer did not report PASS' }
+          if ($last -notmatch '^PASS: (.+)$') { throw 'Runtime installer did not report PASS' }
           $config = $Matches[1]
           if (!(Test-Path $config -PathType Leaf)) { throw 'Runtime config missing' }
           $root = Split-Path (Split-Path $config -Parent) -Parent
