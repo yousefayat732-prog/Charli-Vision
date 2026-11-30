@@ -304,6 +304,8 @@ public sealed class LyricsService : IDisposable
 	{
 		LyricResult? best = null;
 		bool lrclibError = false;
+		bool providerError = (_enableBetter && (_betterAuthorizationUnavailable || DateTimeOffset.UtcNow < _betterLyricsRetryAfter)) ||
+			(_enableOvh && VersionKey(title).Length == 0 && DateTimeOffset.UtcNow < _ovhRetryAfter);
 		if (_enableLrclib && DateTimeOffset.UtcNow >= _lrclibRetryAfter)
 		{
 			int num = _library.SelectedId(key);
@@ -439,7 +441,7 @@ public sealed class LyricsService : IDisposable
 		}
 		else
 		{
-			lrclibError = true;
+			lrclibError = _enableLrclib;
 		}
 		LyricResult? lyricResult2 = best;
 		if (_enableLrclib && (lyricResult2 is null || !lyricResult2.Synchronized) && DateTimeOffset.UtcNow >= _lrclibRetryAfter)
@@ -526,6 +528,7 @@ public sealed class LyricsService : IDisposable
 			}
 			catch (Exception ex11)
 			{
+				providerError = true;
 				if (!(ex11 is HttpRequestException) && !(ex11 is ProviderCooldownException))
 				{
 					SettingsStore.Log(ex11);
@@ -556,6 +559,7 @@ public sealed class LyricsService : IDisposable
 			}
 			catch (Exception ex13)
 			{
+				providerError = true;
 				if (!(ex13 is ProviderCooldownException))
 				{
 					_ovhRetryAfter = DateTimeOffset.UtcNow.AddSeconds(25.0);
@@ -582,13 +586,14 @@ public sealed class LyricsService : IDisposable
 			}
 			catch (Exception ex15)
 			{
+				providerError = true;
 				if (!(ex15 is ProviderCooldownException))
 				{
 					_ovhRetryAfter = DateTimeOffset.UtcNow.AddSeconds(25.0);
 				}
 			}
 		}
-		return LyricResult.Unavailable(lrclibError ? "Lyrics-Anbieter derzeit nicht erreichbar / Rate-Limit" : "Kein ausreichend passender Liedtext gefunden");
+		return LyricResult.Unavailable(lrclibError || providerError ? "Lyrics-Anbieter derzeit nicht erreichbar / Rate-Limit" : "Kein ausreichend passender Liedtext gefunden");
 	}
 
 	private async Task<LyricResult?> SearchBetterLyricsCacheAsync(string title, string artist, string album, TimeSpan? duration, CancellationToken token)

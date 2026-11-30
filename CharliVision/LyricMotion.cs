@@ -74,7 +74,10 @@ internal sealed class LyricMotion
 					}
 				}
 				for (int i = 0; i < _waveTargets.Count; i++)
-					_waveTargets[i].Transform.Y = -amplitude * WordMotionCurve.Wave(progress, i, _waveTargets.Count);
+				{
+					double next = -amplitude * WordMotionCurve.Wave(progress, i, _waveTargets.Count);
+					if (Math.Abs(_waveTargets[i].Transform.Y - next) >= .015) _waveTargets[i].Transform.Y = next;
+				}
 				if (!_waveEnabled)
 				{
 					foreach (var part in _waveTargets) foreach (var target in part.Targets) target.Enable();
@@ -370,7 +373,7 @@ internal sealed class LyricMotion
 				if (_animationMode == "Liquid" && activeProgress.HasValue)
 				{
 					phrase.SetLift(0);
-					if (!phrase.SetWave(activeProgress.Value, Text.FontSize * .075 * (_black.Enabled ? _black.Lift : 1)))
+					if (!phrase.SetWave(activeProgress.Value, Text.FontSize * .12 * (_black.Enabled ? _black.Lift : 1)))
 						phrase.SetLift(num * .18 * Text.FontSize * (_black.Enabled ? _black.Lift : 1));
 				}
 				else

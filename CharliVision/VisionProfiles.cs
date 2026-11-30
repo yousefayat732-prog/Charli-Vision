@@ -12,11 +12,11 @@ internal static class VisionProfiles
         bool PerformanceAutopilot, bool AlbumColorsEnabled, string LyricsTextColor, double LyricsScale,
         double VinylScale, double LyricsGlow, double AudioSensitivity, double AudioSmoothing,
         bool LyricsAtmosphereEnabled, double LyricsAtmosphereStrength, bool HighContrastLyrics,
-        double VinylBaseRpm, bool AdaptiveVinylTempoEnabled);
+        double VinylBaseRpm, bool AdaptiveVinylTempoEnabled, string? LyricsAnimationMode = null);
     internal static Profile Capture(AppSettings s) => new(s.RenderProfile, s.VinylQuality, s.ReducedMotion, s.GamingMode,
         s.PerformanceAutopilot, s.AlbumColorsEnabled, s.LyricsTextColor, s.LyricsScale, s.VinylScale,
         s.LyricsGlow, s.AudioSensitivity, s.AudioSmoothing, s.LyricsAtmosphereEnabled, s.LyricsAtmosphereStrength,
-        s.HighContrastLyrics, s.VinylBaseRpm, s.AdaptiveVinylTempoEnabled);
+        s.HighContrastLyrics, s.VinylBaseRpm, s.AdaptiveVinylTempoEnabled, WordMotionCurve.NormalizeMode(s.LyricsAnimationMode));
     private static double Limit(double x, double min, double max, double fallback) => double.IsFinite(x) ? Math.Clamp(x,min,max) : fallback;
     internal static void Apply(AppSettings s, Profile p)
     {
@@ -29,6 +29,7 @@ internal static class VisionProfiles
         s.AudioSmoothing=Limit(p.AudioSmoothing,.5,2.5,1); s.LyricsAtmosphereEnabled=p.LyricsAtmosphereEnabled;
         s.LyricsAtmosphereStrength=Limit(p.LyricsAtmosphereStrength,0,.65,.3); s.HighContrastLyrics=p.HighContrastLyrics;
         s.VinylBaseRpm=Limit(p.VinylBaseRpm,24,52,33.333); s.AdaptiveVinylTempoEnabled=p.AdaptiveVinylTempoEnabled;
+        if (p.LyricsAnimationMode != null) s.LyricsAnimationMode=WordMotionCurve.NormalizeMode(p.LyricsAnimationMode);
     }
     private static string PathFor(string root,int slot)
     {

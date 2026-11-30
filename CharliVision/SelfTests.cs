@@ -56,6 +56,30 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("Lyrics: provider outages are distinct from missing results with LRCLIB disabled", () =>
+        {
+            foreach (var status in new[] { HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable })
+            {
+                using var transport = new StubLyricsHttp((req, ct) => Task.FromResult(new HttpResponseMessage(status)));
+                using var service = new LyricsService(transport);
+                service.ConfigureOmni(new AppSettings { OmniLrclib = false, OmniBetter = false, OmniOvh = true });
+                var result = Task.Run(() => service.GetAsync("Sample Original", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+                bool error = result.Status.Contains("nicht erreichbar", StringComparison.OrdinalIgnoreCase);
+                if (error != (status == HttpStatusCode.ServiceUnavailable)) return false;
+            }
+            return true;
+        });
+        Check("Lyrics animation mode follows profiles while older profiles preserve current setting", () =>
+        {
+            var source = new AppSettings { LyricsAnimationMode = "Liquid" };
+            var profile = VisionProfiles.Capture(source);
+            var target = new AppSettings { LyricsAnimationMode = "Pulse" };
+            VisionProfiles.Apply(target, profile);
+            if (target.LyricsAnimationMode != "Liquid") return false;
+            target.LyricsAnimationMode = "Pulse";
+            VisionProfiles.Apply(target, profile with { LyricsAnimationMode = null });
+            return target.LyricsAnimationMode == "Pulse";
+        });
         Check("Lyrics animation modes persist and handle Unicode across color modes", () =>
         {
             string root = Path.Combine(Path.GetTempPath(), "vision-animation-settings-" + Guid.NewGuid().ToString("N"));
@@ -93,34 +117,53 @@ public static class SelfTests
             motion.SetAnimationMode("Liquid");
             motion.SetPlayback(TimeSpan.FromSeconds(.6), true);
             bool wave = run.TextEffects.Count == 5 && run.TextEffects.Select(effect => effect.Transform.Value.OffsetY).Distinct().Count() > 1;
+            Capture("liquid");
             motion.SetAnimationMode("Pulse");
             motion.SetPlayback(TimeSpan.FromSeconds(1), true);
             bool pulse = run.TextEffects.Count == 1 && run.TextEffects[0].Transform.Value.OffsetY < 0;
+            Capture("pulse");
             motion.SetPlayback(TimeSpan.FromSeconds(1), false);
             bool reduced = run.TextEffects.Count == 0;
             motion.SetAnimationMode("Classic");
             motion.SetPlayback(TimeSpan.FromSeconds(.5), true);
             bool classic = run.TextEffects.Count == 1;
+            Capture("classic");
             motion.Clear();
             return wave && pulse && reduced && classic && WordMotionCurve.NormalizeMode("unknown") == "Classic";
-        });
-        Check("Lyrics: forbidden provider pauses requests and preserves fallback", () =>
-        {
-            int blockedCalls = 0;
-            using var transport = new StubLyricsHttp((req, ct) =>
+            void Capture(string name)
             {
-                if (req.RequestUri?.Host == "lrclib.net")
+                if (Environment.GetEnvironmentVariable("CHARLI_FINALITY_CAPTURE") != "1") return;
+                canvas.Width = 570; canvas.Height = 308;
+                canvas.Measure(new Size(570, 308)); canvas.Arrange(new Rect(0, 0, 570, 308)); canvas.UpdateLayout();
+                var bitmap = new RenderTargetBitmap(570, 308, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(canvas);
+                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                Directory.CreateDirectory(SettingsStore.DirectoryPath);
+                using var file = File.Create(Path.Combine(SettingsStore.DirectoryPath, "animation-" + name + ".png"));
+                encoder.Save(file);
+            }
+        });
+        Check("Lyrics: unauthorized or forbidden provider pauses requests and preserves fallback", () =>
+        {
+            foreach (var status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden })
+            {
+                int blockedCalls = 0;
+                using var transport = new StubLyricsHttp((req, ct) =>
                 {
-                    blockedCalls++;
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
-                }
-                return Task.FromResult(StubLyricsHttp.Json("{\"lyrics\":\"Fallback text\"}"));
-            });
-            using var service = new LyricsService(transport);
-            service.ConfigureOmni(new AppSettings { OmniLrclib = true, OmniBetter = false, OmniOvh = true });
-            var first = Task.Run(() => service.GetAsync("Example One", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
-            var second = Task.Run(() => service.GetAsync("Example Two", "Sample Singer", "", TimeSpan.FromSeconds(181), CancellationToken.None)).GetAwaiter().GetResult();
-            return blockedCalls == 1 && first.Quality == "Plain" && second.Quality == "Plain";
+                    if (req.RequestUri?.Host == "lrclib.net")
+                    {
+                        blockedCalls++;
+                        return Task.FromResult(new HttpResponseMessage(status));
+                    }
+                    return Task.FromResult(StubLyricsHttp.Json("{\"lyrics\":\"Fallback text\"}"));
+                });
+                using var service = new LyricsService(transport);
+                service.ConfigureOmni(new AppSettings { OmniLrclib = true, OmniBetter = false, OmniOvh = true });
+                var first = Task.Run(() => service.GetAsync("Example One", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+                var second = Task.Run(() => service.GetAsync("Example Two", "Sample Singer", "", TimeSpan.FromSeconds(181), CancellationToken.None)).GetAwaiter().GetResult();
+                if (blockedCalls != 1 || first.Quality != "Plain" || second.Quality != "Plain") return false;
+            }
+            return true;
         });
         Check("Lyrics: unavailable message distinguishes provider errors and instrumental tracks", () =>
         {
