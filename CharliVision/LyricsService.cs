@@ -629,7 +629,7 @@ public sealed class LyricsService : IDisposable
 					IReadOnlyList<LyricWord>? words = x.Words;
 					return words != null && words.Count > 0;
 				});
-				return new LyricResult(readOnlyList, flag ? "Wortgenaue Lyrics aus verifiziertem Cache" : "Zeilensynchronisierte Lyrics aus verifiziertem Cache", Synchronized: true, "Better Lyrics (YouTube-Music-Cache)", flag ? "Word" : "Line");
+				return new LyricResult(readOnlyList, flag ? "Wortzeitstempel vom Anbieter; Songzuordnung nicht unabhängig geprüft" : "Zeilenzeitstempel vom Anbieter; Songzuordnung nicht unabhängig geprüft", Synchronized: true, "Better Lyrics", flag ? "Word" : "Line");
 			}
 		}
 		return null;
@@ -656,7 +656,7 @@ public sealed class LyricsService : IDisposable
 				continue;
 			}
 			string text2 = StringField(value2, "name") ?? "";
-			if (Normalize(PrimaryArtist(text2)) != Normalize(PrimaryArtist(artist)))
+			if (!CompatibleArtists(artist, text2))
 			{
 				continue;
 			}
@@ -688,7 +688,7 @@ public sealed class LyricsService : IDisposable
 			string? text3 = ((jsonDocument == null) ? null : StringField(jsonDocument.RootElement, "lyrics"));
 			if (!string.IsNullOrWhiteSpace(text3) && text3.Length <= 70000)
 			{
-				return new LyricResult(Array.Empty<LyricLine>(), "Verifizierter alternativer Lesetext ohne Zeitmarken", Synchronized: false, "lyrics.ovh (alternative Schreibweise)", "Plain", text3.Trim());
+				return new LyricResult(Array.Empty<LyricLine>(), "Lesetext zur passenden Schreibweise, ohne Zeitmarken; Text nicht unabhängig geprüft", Synchronized: false, "lyrics.ovh (alternative Schreibweise)", "Plain", text3.Trim());
 			}
 		}
 		return null;
@@ -847,6 +847,15 @@ public sealed class LyricsService : IDisposable
 		return Regex.Split(artist, "\\s+(?:feat\\.?|ft\\.?|with|x)\\s+|,|\\s+&\\s+", RegexOptions.IgnoreCase)[0].Trim();
 	}
 
+	private static bool CompatibleArtists(string requested, string candidate)
+	{
+		string[] Parts(string value) => Regex.Split(value, "\\s+(?:feat\\.?|ft\\.?|with|x)\\s+|,|\\s+&\\s+", RegexOptions.IgnoreCase)
+			.Select(Normalize).Where(part => part.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+		string[] expected = Parts(requested), actual = Parts(candidate);
+		if (expected.Length == 0 || actual.Length == 0 || expected[0].Length < 2 || expected[0] != actual[0]) return false;
+		return expected.Length < 2 || actual.Length < 2 || expected.Skip(1).ToHashSet(StringComparer.Ordinal).SetEquals(actual.Skip(1));
+	}
+
 	private static string VersionKey(string value)
 	{
 		string[] value2 = (from m in Version.Matches(value.ToLowerInvariant())
@@ -871,7 +880,7 @@ public sealed class LyricsService : IDisposable
 				double num2 = double.MaxValue;
 				foreach (JsonElement item in entries.EnumerateArray())
 				{
-					if (item.ValueKind != JsonValueKind.Object || TitleKey(title) != TitleKey(StringField(item, "trackName") ?? "") || VersionKey(title) != VersionKey(StringField(item, "trackName") ?? "") || Normalize(PrimaryArtist(artist)) != Normalize(PrimaryArtist(StringField(item, "artistName") ?? "")))
+					if (item.ValueKind != JsonValueKind.Object || TitleKey(title) != TitleKey(StringField(item, "trackName") ?? "") || VersionKey(title) != VersionKey(StringField(item, "trackName") ?? "") || !CompatibleArtists(artist, StringField(item, "artistName") ?? ""))
 					{
 						continue;
 					}
@@ -915,9 +924,7 @@ public sealed class LyricsService : IDisposable
 		{
 			return false;
 		}
-		string text2 = Normalize(PrimaryArtist(artist));
-		string text3 = Normalize(PrimaryArtist(artist2));
-		if (text2.Length < 2 || text2 != text3)
+		if (!CompatibleArtists(artist, artist2))
 		{
 			return false;
 		}

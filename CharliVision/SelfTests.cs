@@ -56,6 +56,15 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("Lyrics metadata rejects conflicting featured artists without rejecting missing collaborator metadata", () =>
+        {
+            using var matching = JsonDocument.Parse("{\"trackName\":\"Test Song\",\"artistName\":\"Artist Alpha & Guest Beta\",\"duration\":180}");
+            using var wrong = JsonDocument.Parse("{\"trackName\":\"Test Song\",\"artistName\":\"Artist Alpha, Guest Gamma\",\"duration\":180}");
+            using var incomplete = JsonDocument.Parse("{\"trackName\":\"Test Song\",\"artistName\":\"Artist Alpha\",\"duration\":180}");
+            return LyricsService.MetadataMatches(matching.RootElement, "Test Song", "Artist Alpha, Guest Beta", "", TimeSpan.FromSeconds(180)) &&
+                   !LyricsService.MetadataMatches(wrong.RootElement, "Test Song", "Artist Alpha, Guest Beta", "", TimeSpan.FromSeconds(180)) &&
+                   LyricsService.MetadataMatches(incomplete.RootElement, "Test Song", "Artist Alpha, Guest Beta", "", TimeSpan.FromSeconds(180));
+        });
         Check("Lyrics: provider outages are distinct from missing results with LRCLIB disabled", () =>
         {
             foreach (var status in new[] { HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable })
@@ -1650,7 +1659,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			{
 				LyricResult result2 = Task.Run(() => service.GetAsync("Cached Original", "Test Performer", "Verified Album", TimeSpan.FromSeconds(90L), CancellationToken.None)).GetAwaiter().GetResult();
 				int result3;
-				if (result2.Quality == "Word" && result2.Synchronized && result2.Lines.Count == 1)
+				if (result2.Quality == "Word" && result2.Synchronized && result2.Lines.Count == 1 && result2.Status.Contains("nicht unabhängig geprüft", StringComparison.Ordinal))
 				{
 					IReadOnlyList<LyricWord>? words = result2.Lines[0].Words;
 					if (words != null && words.Count == 1)
