@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -10,6 +11,40 @@ namespace CharliVision;
 internal static class GenesisTranscription
 {
     private static readonly SemaphoreSlim Gate = new(1,1);
+    internal static string? ModelStateFingerprint(string cache)
+    {
+        try
+        {
+            var state = new StringBuilder("genesis-model-state-v1\n");
+            var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+            foreach (string name in new[] { "asr-models", "genesis-vocals" })
+            {
+                string root = Path.Combine(cache, name);
+                state.Append(name).Append(Directory.Exists(root) ? ":present\n" : ":absent\n");
+                if (!Directory.Exists(root)) continue;
+                var files = Directory.EnumerateFiles(root, "*", options)
+                    .Where(path => !path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(path => path, StringComparer.Ordinal).Take(4097).ToArray();
+                if (files.Length > 4096) return null;
+                foreach (string path in files)
+                {
+                    var info = new FileInfo(path);
+                    state.Append(Path.GetRelativePath(root, path)).Append('|').Append(info.Length).Append('|').Append(info.LastWriteTimeUtc.Ticks);
+                    if (Path.GetFileName(Path.GetDirectoryName(path)) == "refs")
+                    {
+                        if (info.Length > 1024) return null;
+                        state.Append('|').Append(File.ReadAllText(path));
+                    }
+                    state.Append('\n');
+                }
+            }
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(state.ToString())));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
     internal static Task<LocalAlignmentService.Preview> RunAsync(string audio,string language,IProgress<string>? progress,CancellationToken cancellation,GenesisOptions? options=null)
     {
         options = (options ?? new GenesisOptions()).Resolve();
@@ -42,9 +77,13 @@ internal static class GenesisTranscription
                 string hash;
                 using(var input=File.OpenRead(audio)) hash=Convert.ToHexString(await SHA256.HashDataAsync(input,cancellation));
                 string workerHash=Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(worker,cancellation)));
-                string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash+"|"+language+"|"+workerHash+"|"+options.Model+"|"+options.Profile+"|"+options.Device+"|"+options.Threads+"|"+options.Live+"|"+options.Separation)));
+                string vocalWorker=Path.Combine(AppContext.BaseDirectory,"LocalAlignment","genesis_vocals.py");
+                string vocalHash=File.Exists(vocalWorker)?Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(vocalWorker,cancellation))):"missing";
+                string? modelState=ModelStateFingerprint(env.Cache);
+                bool cacheable=options.UseCache && !options.Live && modelState!=null;
+                string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash+"|"+language+"|"+workerHash+"|"+vocalHash+"|"+modelState+"|"+options.Model+"|"+options.Profile+"|"+options.Device+"|"+options.Threads+"|"+options.Live+"|"+options.Separation)));
                 string cache=Path.Combine(root,key+".json");
-                if(options.UseCache && !options.Live && OmniDraftCache.Safe(cache) && new FileInfo(cache).Length<=1000000 && DateTime.UtcNow-File.GetLastWriteTimeUtc(cache)<TimeSpan.FromDays(30))
+                if(cacheable && OmniDraftCache.Safe(cache) && new FileInfo(cache).Length<=1000000 && DateTime.UtcNow-File.GetLastWriteTimeUtc(cache)<TimeSpan.FromDays(30))
                 {
                     try
                     {
@@ -92,7 +131,7 @@ internal static class GenesisTranscription
                     if(!result.IsTranscription)throw new InvalidDataException("Unbekannte KI-Ergebnisquelle.");
                     using(var input=File.OpenRead(audio))
                         if(Convert.ToHexString(await SHA256.HashDataAsync(input,token))!=hash)throw new IOException("Audiodatei wurde verändert.");
-                    if(options.UseCache){if(File.Exists(cache)&&!OmniDraftCache.Safe(cache))throw new IOException("Linked cache file.");File.Move(output,cache,true);OmniDraftCache.Trim(root);}
+                    if(cacheable && ModelStateFingerprint(env.Cache)==modelState){if(File.Exists(cache)&&!OmniDraftCache.Safe(cache))throw new IOException("Linked cache file.");File.Move(output,cache,true);OmniDraftCache.Trim(root);}
                     return result;
                 }
                 finally

@@ -56,6 +56,34 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("GENESIS cache identity changes with model revisions and installed models", () =>
+        {
+            string root = Path.Combine(Path.GetTempPath(), "vision-model-state-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string refs = Path.Combine(root, "asr-models", "models--example", "refs");
+                Directory.CreateDirectory(refs);
+                string current = Path.Combine(refs, "main");
+                File.WriteAllText(current, "revision-a");
+                string? first = GenesisTranscription.ModelStateFingerprint(root);
+                File.WriteAllText(current, "revision-b");
+                string? second = GenesisTranscription.ModelStateFingerprint(root);
+                string model = Path.Combine(root, "asr-models", "models--second", "snapshots", "revision-c");
+                Directory.CreateDirectory(model); File.WriteAllText(Path.Combine(model, "model.bin"), "model");
+                string? third = GenesisTranscription.ModelStateFingerprint(root);
+                return first != null && second != null && third != null && first != second && second != third && third == GenesisTranscription.ModelStateFingerprint(root);
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        });
+        Check("Updater rejects downgrades and preview targets from RC2 and Stable", () =>
+        {
+            return !VisionUpdateService.IsNewer("12.1.0-rc.2", "3.0.0") &&
+                   !VisionUpdateService.IsNewer("12.2.0", "12.1.0") &&
+                   !VisionUpdateService.IsNewer("12.2.0", "12.3.0-rc.1") &&
+                   !VisionUpdateService.IsNewer("12.2.0", "12.2.0") &&
+                   VisionUpdateService.IsNewer("12.1.0-rc.2", "12.2.0") &&
+                   VisionUpdateService.IsNewer("12.2.0-rc.1", "12.2.0");
+        });
         Check("Lyrics: alternative metadata results survive a cache restart", () =>
         {
             string root = Path.Combine(Path.GetTempPath(), "vision-alt-cache-" + Guid.NewGuid().ToString("N"));
