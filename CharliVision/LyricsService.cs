@@ -44,7 +44,6 @@ public sealed class LyricsService : IDisposable
 	private DateTimeOffset _ovhRetryAfter;
 
 	private DateTimeOffset _betterLyricsRetryAfter;
-    private volatile bool _betterAuthorizationUnavailable;
     private volatile bool _enableLrclib=true,_enableBetter=true,_enableOvh=true,_extraWords;
     internal void ConfigureOmni(AppSettings s)
     {
@@ -304,7 +303,7 @@ public sealed class LyricsService : IDisposable
 	{
 		LyricResult? best = null;
 		bool lrclibError = false;
-		bool providerError = (_enableBetter && (_betterAuthorizationUnavailable || DateTimeOffset.UtcNow < _betterLyricsRetryAfter)) ||
+		bool providerError = (_enableBetter && DateTimeOffset.UtcNow < _betterLyricsRetryAfter) ||
 			(_enableOvh && VersionKey(title).Length == 0 && DateTimeOffset.UtcNow < _ovhRetryAfter);
 		if (_enableLrclib && DateTimeOffset.UtcNow >= _lrclibRetryAfter)
 		{
@@ -512,7 +511,7 @@ public sealed class LyricsService : IDisposable
                 catch(Exception){lrclibError=true;}
             }
         }
-        if (_enableBetter && !_betterAuthorizationUnavailable && DateTimeOffset.UtcNow >= _betterLyricsRetryAfter)
+        if (_enableBetter && DateTimeOffset.UtcNow >= _betterLyricsRetryAfter)
 		{
 			try
 			{
@@ -772,7 +771,7 @@ public sealed class LyricsService : IDisposable
 		}
 		if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            if (provider == "Better Lyrics") _betterAuthorizationUnavailable = true;
+            if (provider == "Better Lyrics") _betterLyricsRetryAfter = DateTimeOffset.UtcNow.AddHours(1);
             else if (provider == "LRCLIB") _lrclibRetryAfter = DateTimeOffset.UtcNow.AddHours(1);
             else if (provider == "lyrics.ovh") _ovhRetryAfter = DateTimeOffset.UtcNow.AddHours(1);
             throw new ProviderCooldownException();
@@ -1149,7 +1148,7 @@ public sealed class LyricsService : IDisposable
 	public async Task<LyricResult?> TryUpgradeWordsAsync(string title,string artist,string album,TimeSpan? duration,CancellationToken token)
     {
         var result=_enableLrclib?await TryLrclibWordUpgradeAsync(title,artist,album,duration,token):null;
-        if(result!=null||!_extraWords||!_enableBetter||_betterAuthorizationUnavailable||DateTimeOffset.UtcNow<_betterLyricsRetryAfter||_library.HasImport(SongKey(title,artist,album,duration))||_library.SelectedId(SongKey(title,artist,album,duration))>0)return result;
+        if(result!=null||!_extraWords||!_enableBetter||DateTimeOffset.UtcNow<_betterLyricsRetryAfter||_library.HasImport(SongKey(title,artist,album,duration))||_library.SelectedId(SongKey(title,artist,album,duration))>0)return result;
         await _requests.WaitAsync(token);
         try
         {

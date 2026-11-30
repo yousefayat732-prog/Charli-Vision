@@ -322,6 +322,25 @@ public static class SelfTests
                    missing.Contains("Keine passenden Lyrics", StringComparison.Ordinal) &&
                    MainWindow.UnavailableLyricsMessage("Instrumentaltitel", true).Contains("kein Gesang", StringComparison.Ordinal);
         });
+        Check("Lyrics: Better Lyrics recovers after temporary authorization failure", () =>
+        {
+            int calls = 0;
+            using var transport = new StubLyricsHttp((req, ct) =>
+            {
+                calls++;
+                return Task.FromResult(new HttpResponseMessage(calls == 1 ? HttpStatusCode.Forbidden : HttpStatusCode.NotFound));
+            });
+            using var service = new LyricsService(transport);
+            service.ConfigureOmni(new AppSettings { OmniLrclib = false, OmniBetter = true, OmniOvh = false });
+            Task.Run(() => service.GetAsync("Example One", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+            Task.Run(() => service.GetAsync("Example Two", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+            var field = typeof(LyricsService).GetField("_betterLyricsRetryAfter", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var deadline = (DateTimeOffset)field.GetValue(service)!;
+            if (calls != 1 || deadline <= DateTimeOffset.UtcNow || deadline > DateTimeOffset.UtcNow.AddHours(1.1)) return false;
+            field.SetValue(service, DateTimeOffset.UtcNow.AddSeconds(-1));
+            Task.Run(() => service.GetAsync("Example Three", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+            return calls == 2;
+        });
         Check("Lyrics: forced refresh retains better in-memory lyrics after provider failure", () =>
         {
             string root = Path.Combine(Path.GetTempPath(), "vision-lyrics-refresh-" + Guid.NewGuid().ToString("N"));
