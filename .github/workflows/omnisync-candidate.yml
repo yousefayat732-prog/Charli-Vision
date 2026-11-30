@@ -58,7 +58,7 @@ jobs:
           dotnet tool install -g vpk --version 1.2.161
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $root = "$env:RUNNER_TEMP/vision-packages"
-          vpk pack -u CharliVision.Desktop -v 12.2.0-rc.1 -p "$env:RUNNER_TEMP/vision-publish" -e CharliVision.exe -o $root -c win -r win-x64 --packTitle "Charli Vision 12.2 Candidate" --packAuthors "Charli Vision"
+          vpk pack -u CharliVision.Desktop -v 12.3.0-rc.1 -p "$env:RUNNER_TEMP/vision-publish" -e CharliVision.exe -o $root -c win -r win-x64 --packTitle "Charli Vision 12.3 Candidate" --packAuthors "Charli Vision"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $feed = Get-Content "$root/releases.win.json" -Raw | ConvertFrom-Json
           foreach ($asset in $feed.Assets) {
@@ -74,13 +74,13 @@ jobs:
           if (Test-Path $exe) { throw 'Runner must be clean' }
           $p = Start-Process $setup -ArgumentList '--silent' -PassThru
           if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installer failed' }
-          if (!(Test-Path $exe) -or (Get-Item $exe).VersionInfo.ProductVersion -ne '12.2.0-rc.1') { throw 'Incorrect installed product version' }
+          if (!(Test-Path $exe) -or (Get-Item $exe).VersionInfo.ProductVersion -ne '12.3.0-rc.1') { throw 'Incorrect installed product version' }
           $env:CHARLI_VISION_RECON_QA = '1'
           $p = Start-Process $exe -ArgumentList '--self-test' -PassThru
           if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installed self tests failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: charli-vision-v12.2.0-rc.1-unsigned
+          name: charli-vision-v12.3.0-rc.1-unsigned
           path: ${{ runner.temp }}/vision-packages
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
