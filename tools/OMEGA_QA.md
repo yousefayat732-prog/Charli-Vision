@@ -1,0 +1,14 @@
+# OMEGA local QA tools
+
+These tools are development/QA utilities. They never publish, rotate trust, or replace the production installation.
+
+- `invoke_omega_validation.py --dotnet <dotnet.exe>`: locked restore/build (outside the project tree), Python regression tests, actual runtime policy and native functional smoke, eight local audio formats, NuGet query, application self-tests. Requires the approved isolated GENESIS Python executable, invoked with -I. Optional --gui runs visible WPF diagnostics; --candidate explicitly reuses a chosen build. Raw results are stored in OMEGA_FINALITY/runs. A successful dependency query alone is not a security clearance.
+- `measure_omega_frames.py --dotnet <dotnet.exe> --candidate <CharliVision.dll> --repeat 3`: sequential isolated WPF Balanced/Smooth/High diagnostics, raw frame callback statistics, screenshots, memory/CPU. This is not GPU-present FPS, a real gameplay benchmark or a 180 Hz panel validation. Close active benchmarks/AI downloads first.
+- `watch_omega_soak.py --pid <QA process id> --expected-image <actual exe path> --report <new JSONL path>`: read-only 7200-second process tree telemetry, process identity checks, responsiveness, RAM/private memory, CPU time. No automatic functional pass; actual playback/seek/source/network/AI events and GPU/VRAM data must be recorded separately. --smoke-seconds is an infrastructure test only.
+- `validate_omega_package.py --feed <releases.win.json> --package-id <expected id> --version <expected version> --report <new JSON path>`: read-only package identity/size/hash, archive path and limited sensitive-name preflight. Must separately verify the actual production signature using the existing trusted signer/verifier and perform the full artifact security audit.
+- `audit_omega_pe_imports.py --root <GENESIS runtime root> --output <JSON path>`: direct PE imports of SSL/crypto libraries plus actual Python native versions and default TLS verification. Does not cover delay imports, dynamic calls or static libraries, and is not a native security clearance.
+- `Test-GenesisAudioFormats.py`: generated synthetic fixtures test the eight local-only audio demuxers, bounded mono/stereo decoding and alignment input validation on the actual approved runtime.
+
+Use only an isolated QA profile and approved model cache. Do not copy real lyrics, secrets, signing material or user settings to GitHub. All OMEGA_FINALITY reports are local only and excluded from Git. The PS1 prototype was superseded by Python because the existing Windows execution policy did not allow local PowerShell script execution; the policy was not modified.
+
+Run the final 120-minute test only against the final eligible release candidate, and do not count monitor smoke as a completed soak test.

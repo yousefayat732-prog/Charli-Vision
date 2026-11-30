@@ -22,3 +22,6 @@ errors.log
 **/models/
 **/python/
 **/__pycache__/
+
+# Local QA evidence may include personal paths and logs.
+OMEGA_FINALITY/
