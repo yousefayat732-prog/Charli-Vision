@@ -10,16 +10,18 @@ def align_words(samples,lines,model,labels):
     import torchaudio.functional as F
     if not labels or labels[0]!="-":raise ValueError("Unexpected CTC blank label")
     dictionary={c:i for i,c in enumerate(labels)}
-    targets=[];words=[]
+    targets=[];words=[];source_index=0
     separator=dictionary.get("|")
     for line in lines:
         for token in re.findall(r"\S+",line):
+            if not any(unicodedata.category(c)[0] in "LN" for c in token):continue
+            source_index+=1
             chars=[c for c in token.casefold() if unicodedata.category(c)[0] in "LN" or c=="'"]
             if not chars or any(c not in dictionary or dictionary[c]==0 for c in chars):continue
             if targets and separator is not None:targets.append(separator)
             begin=len(targets)
             targets.extend(dictionary[c] for c in chars)
-            words.append((token,begin,len(targets)))
+            words.append((token,begin,len(targets),source_index))
     if not words or len(targets)>20000:raise ValueError("No compatible transcript tokens or transcript too long")
     # These pinned Wav2Vec2 base bundles have a 320-sample stride, 400-sample
     # receptive field. Use overlapping chunks to bound attention memory.
@@ -50,11 +52,11 @@ def align_words(samples,lines,model,labels):
     if [x.token for x in spans]!=targets:raise ValueError("CTC path failed transcript validation")
     result=[]
     duration=n/16000
-    for word,begin,end in words:
+    for word,begin,end,index in words:
         group=spans[begin:end]
         start=max(0,(centers[group[0].start]-stride/2)/16000)
         finish=min(duration,(centers[group[-1].end-1]+stride/2)/16000)
         confidence=sum(x.score for x in group)/len(group)
         if math.isfinite(confidence) and start<finish:
-            result.append({"word":word,"start":start,"end":finish,"score":confidence})
+            result.append({"word":word,"start":start,"end":finish,"score":confidence,"source_index":index})
     return result

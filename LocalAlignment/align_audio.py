@@ -56,12 +56,16 @@ def verify_own_lyrics(samples, lines: list[str], language: str, cache: Path) -> 
     progress("Prüfe Audio und eigenen Liedtext unabhängig", 19)
     model_id = "tiny.en" if language == "en" else "tiny"
     from genesis_model_security import snapshot
-    asr = WhisperModel(str(snapshot(model_id,cache / "asr-models")), device="cpu", compute_type="int8", local_files_only=True,
+    try:
+        verified_model = snapshot("small",cache / "asr-models")
+    except (ValueError,OSError):
+        verified_model = snapshot(model_id,cache / "asr-models")
+    asr = WhisperModel(str(verified_model), device="cpu", compute_type="int8", local_files_only=True,
 
                        cpu_threads=min(4, max(1, os.cpu_count() or 4)),
                        num_workers=1)
     transcript, _ = asr.transcribe(
-        samples, language=language, beam_size=1,
+        samples, language=language, beam_size=5, temperature=0.0,
         condition_on_previous_text=False, vad_filter=False)
     spoken = " ".join(segment.text for segment in transcript)
     del asr
@@ -132,10 +136,11 @@ def run(args: argparse.Namespace) -> int:
     ]
     progress("Prüfe tatsächliche Wort-Zeitstempel", 88)
     # Strict monotonic token matching. Unmatched text is NOT assigned invented times.
-    pos = 0
+    by_index = {w["source_index"]:w for w in aligned}
     lines = []
     uncertain = []
     good = 0
+    exported = 0
     total = 0
     for line_no, line in enumerate(text_lines, 1):
         segments = re.findall(r"\S+\s*", line)
@@ -146,16 +151,15 @@ def run(args: argparse.Namespace) -> int:
             if not token_id:
                 continue
             total += 1
-            if pos >= len(aligned):
+            word = by_index.get(total)
+            if word is None:
                 bad = True
                 continue
-            word = aligned[pos]
             candidate = normalized(word.get("word", ""))
             if candidate != token_id:
                 # Do not attach an unrelated sung word to a lyric token.
                 bad = True
                 continue
-            pos += 1
             score = float(word.get("score") or 0)
             start = float(word["start"])
             end = float(word["end"])
@@ -176,11 +180,12 @@ def run(args: argparse.Namespace) -> int:
                 "words": words if not bad and len(words) == len(segments) else [],
             }
             lines.append(current)
+            exported += len(current["words"])
         if bad or len(words) != len(segments):
             uncertain.append(line_no)
     if not lines or good < 2:
         raise ValueError("No reliable alignment found; check language, text and audio")
-    coverage = round(good / max(1, total), 4)
+    coverage = round(exported / max(1, total), 4)
     payload = {
         "engine": "torchaudio-ctc-forced-alignment",
         "device": "cpu",
@@ -188,7 +193,8 @@ def run(args: argparse.Namespace) -> int:
         "duration_ms": int(round(duration * 1000)),
         "coverage": coverage,
         "asr_text_consistency": consistency,
-        "matched_words": good,
+        "matched_words": exported,
+        "candidate_word_count": good,
         "source_word_count": total,
         "uncertain_lines": uncertain,
         "lines": lines,
