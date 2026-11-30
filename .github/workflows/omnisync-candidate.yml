@@ -85,6 +85,48 @@ jobs:
           $env:CHARLI_VISION_RECON_QA = '1'
           $p = Start-Process $exe -ArgumentList '--self-test' -PassThru
           if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installed self tests failed' }
+      - name: Clean installed GENESIS runtime and verified speech models
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CHARLI_VISION_RECON_QA = '1'
+          $env:CHARLI_VISION_QA_SLOT = 'CandidateNative'
+          $exe = "$env:LOCALAPPDATA/CharliVision.Desktop/current/CharliVision.exe"
+          $report = "$env:APPDATA/CharliVision-Reconstructed-QA-CandidateNative/genesis-runtime-qa.txt"
+          $p = Start-Process $exe -ArgumentList '--genesis-runtime-qa' -PassThru
+          if (!$p.WaitForExit(1500000)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw 'Clean runtime installation exceeded time limit'
+          }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report)) { throw 'Clean runtime install failed' }
+          $last = Get-Content $report -Tail 1
+          if ($last -notmatch '^PASS: (.+)
+          path: ${{ runner.temp }}/vision-packages
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omnisync-self-test-report
+          path: ${{ env.APPDATA }}/CharliVision-Reconstructed-QA/self-test.txt
+          if-no-files-found: warn
+
+) { throw 'Runtime installer did not report PASS' }
+          $config = $Matches[1]
+          if (!(Test-Path $config -PathType Leaf)) { throw 'Runtime config missing' }
+          $root = Split-Path (Split-Path $config -Parent) -Parent
+          $python = Join-Path $root 'venv/Scripts/python.exe'
+          & $python -I LocalAlignment/genesis_runtime_policy.py
+          if ($LASTEXITCODE -ne 0) { throw 'Installed runtime policy failed' }
+          & $python -I tools/Test-GenesisNativeRuntime.py
+          if ($LASTEXITCODE -ne 0) { throw 'Native runtime smoke test failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-clean-runtime-report
+          path: ${{ env.APPDATA }}/CharliVision-Reconstructed-QA-CandidateNative/genesis-runtime-qa.txt
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: charli-vision-v12.3.0-rc.1-unsigned
@@ -96,4 +138,3 @@ jobs:
           name: omnisync-self-test-report
           path: ${{ env.APPDATA }}/CharliVision-Reconstructed-QA/self-test.txt
           if-no-files-found: warn
-
