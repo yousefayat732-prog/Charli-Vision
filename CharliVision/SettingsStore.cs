@@ -62,6 +62,7 @@ public static class SettingsStore
 		settings.Scale = Math.Clamp(settings.Scale, 0.65, 1.65);
 		settings.VinylScale = Math.Clamp(settings.VinylScale, 0.7, 1.18);
 		settings.LyricsScale = Math.Clamp(settings.LyricsScale, 0.7, 1.4);
+		settings.LyricsAnimationMode = WordMotionCurve.NormalizeMode(settings.LyricsAnimationMode);
 		settings.LyricsSpacing = Math.Clamp(settings.LyricsSpacing, 0.0, 70.0);
 		settings.VinylBaseRpm = (double.IsFinite(settings.VinylBaseRpm) ? Math.Clamp(settings.VinylBaseRpm, 24.0, 52.0) : 33.333);
 		settings.AudioSensitivity = Math.Clamp(settings.AudioSensitivity, 0.5, 2.5);

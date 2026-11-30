@@ -28,12 +28,60 @@ internal sealed class LyricMotion
 
 			private bool _enabled;
             private double _lastLift;
+			private List<(TranslateTransform Transform, TextEffectTarget[] Targets)>? _waveTargets;
+			private bool _waveEnabled;
+			private bool _waveUnavailable;
 
 			internal Run Run { get; } = run;
 
 			internal TimeSpan Start { get; } = start;
 
 			internal TimeSpan End { get; } = end;
+
+			internal void ClearWave()
+			{
+				if (!_waveEnabled || _waveTargets == null) return;
+				foreach (var part in _waveTargets) foreach (var target in part.Targets) target.Disable();
+				_waveEnabled = false;
+			}
+
+			internal bool SetWave(double progress, double amplitude)
+			{
+				if (_waveUnavailable) return false;
+				if (_waveTargets == null)
+				{
+					int[] starts = System.Globalization.StringInfo.ParseCombiningCharacters(Run.Text);
+					if (starts.Length == 0 || starts.Length > 80) { _waveUnavailable = true; return false; }
+					var parts = new List<(TranslateTransform, TextEffectTarget[])>();
+					try
+					{
+						for (int i = 0; i < starts.Length; i++)
+						{
+							var from = Run.ContentStart.GetPositionAtOffset(starts[i]);
+							var to = Run.ContentStart.GetPositionAtOffset(i + 1 < starts.Length ? starts[i + 1] : Run.Text.Length);
+							if (from == null || to == null) { _waveUnavailable = true; return false; }
+							var transform = new TranslateTransform();
+							var targets = TextEffectResolver.Resolve(from, to, new TextEffect());
+							foreach (var target in targets) target.TextEffect.Transform = transform;
+							parts.Add((transform, targets));
+						}
+						_waveTargets = parts;
+					}
+					catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+					{
+						_waveUnavailable = true;
+						return false;
+					}
+				}
+				for (int i = 0; i < _waveTargets.Count; i++)
+					_waveTargets[i].Transform.Y = -amplitude * WordMotionCurve.Wave(progress, i, _waveTargets.Count);
+				if (!_waveEnabled)
+				{
+					foreach (var part in _waveTargets) foreach (var target in part.Targets) target.Enable();
+					_waveEnabled = true;
+				}
+				return true;
+			}
 
 			internal void SetLift(double pixels)
 			{
@@ -130,6 +178,13 @@ internal sealed class LyricMotion
         internal void Context(int distance){_distance=distance;Paint();}
 
 		private readonly List<Phrase> _phrases = new List<Phrase>();
+		private string _animationMode = "Classic";
+		internal void SetAnimationMode(string mode)
+		{
+			if (_animationMode == mode) return;
+			foreach (var phrase in _phrases) { phrase.SetLift(0); phrase.ClearWave(); }
+			_animationMode = mode;
+		}
 
 		private Color _primary = Colors.White;
 
@@ -202,6 +257,7 @@ internal sealed class LyricMotion
 			foreach (Phrase phrase in _phrases)
 			{
 				phrase.SetLift(0.0);
+				phrase.ClearWave();
 			}
 			_phrases.Clear();
 			Text.Text = line.Text;
@@ -274,6 +330,7 @@ internal sealed class LyricMotion
 				TimeSpan end = phrase.End;
 				Brush? brush = null;
 				double num = 0.0;
+				double? activeProgress = null;
 				if (position.HasValue)
 				{
 					TimeSpan valueOrDefault = position.GetValueOrDefault();
@@ -284,6 +341,7 @@ internal sealed class LyricMotion
 					if ((sweep & highlight) && valueOrDefault >= start && valueOrDefault < end)
 					{
 						double num2 = (double)(valueOrDefault - start).Ticks / (double)(end - start).Ticks;
+						activeProgress = num2;
 						_bright.Offset = Math.Max(0.0, num2 - 0.045);
 						_soft.Offset = Math.Min(1.0, num2 + 0.045);
 						if(_black.Enabled){
@@ -291,9 +349,9 @@ internal sealed class LyricMotion
                             brush=_blackProgress.Brush;
                             energy=Math.Sin(Math.PI*Math.Clamp(num2,0,1));
                         }else brush=_progress;
-						num = WordMotionCurve.Lift(num2, (end-start).TotalSeconds);
+						num = _animationMode == "Pulse" ? WordMotionCurve.Pulse(num2, (end-start).TotalSeconds) : WordMotionCurve.Lift(num2, (end-start).TotalSeconds);
 					}
-					else if (sweep && end > start && valueOrDefault >= end)
+					else if (_animationMode == "Classic" && sweep && end > start && valueOrDefault >= end)
 					{
 						num = WordMotionCurve.Landing((valueOrDefault - end).TotalMilliseconds, (end-start).TotalSeconds);
 					}
@@ -309,7 +367,17 @@ internal sealed class LyricMotion
 						run.Foreground = brush;
 					}
 				}
-				phrase.SetLift(num * 0.18 * Text.FontSize * (_black.Enabled?_black.Lift:1));
+				if (_animationMode == "Liquid" && activeProgress.HasValue)
+				{
+					phrase.SetLift(0);
+					if (!phrase.SetWave(activeProgress.Value, Text.FontSize * .075 * (_black.Enabled ? _black.Lift : 1)))
+						phrase.SetLift(num * .18 * Text.FontSize * (_black.Enabled ? _black.Lift : 1));
+				}
+				else
+				{
+					phrase.ClearWave();
+					phrase.SetLift(num * 0.18 * Text.FontSize * (_black.Enabled?_black.Lift:1));
+				}
 				flag |= num > 0.0;
 			}
 			if(_black.Enabled && Math.Abs(_wordEnergy-energy)>.001){_wordEnergy=energy;Paint();}
@@ -368,6 +436,15 @@ internal sealed class LyricMotion
 	private double _size;
 
 	private bool _highContrast;
+	private string _animationMode = "Classic";
+	internal void SetAnimationMode(string? mode)
+	{
+		string next = WordMotionCurve.NormalizeMode(mode);
+		if (_animationMode == next) return;
+		_animationMode = next;
+		foreach (var row in _rows) row.SetAnimationMode(next);
+		if (_lastPlayback.HasValue) SetPlayback(_lastPlayback.Value, _lastSweep);
+	}
     private BlackInkOptions _black;
     private Color _albumAccent;
     private TimeSpan? _lastPlayback;

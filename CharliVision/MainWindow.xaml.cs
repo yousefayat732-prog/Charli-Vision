@@ -709,10 +709,22 @@ public partial class MainWindow : Window, IComponentConnector
 		}
 	}
 
+	internal static string UnavailableLyricsMessage(string status, bool automaticRetry)
+	{
+		if (status == "Instrumentaltitel") return "Instrumentaltitel — kein Gesang";
+		if (status.Contains("nicht erreichbar", StringComparison.OrdinalIgnoreCase) ||
+			status.Contains("Rate", StringComparison.OrdinalIgnoreCase) ||
+			status.Contains("Provider", StringComparison.OrdinalIgnoreCase))
+			return automaticRetry
+				? "Lyrics-Anbieter derzeit nicht erreichbar oder ausgelastet. Erneuter Versuch folgt."
+				: "Lyrics-Anbieter derzeit nicht erreichbar oder ausgelastet. Rechtsklick für Suche oder Import.";
+		return "Keine passenden Lyrics verfügbar. Rechtsklick für Suche oder Import.";
+	}
+
 	private void ShowUnavailableLyrics(string status)
 	{
 		LyricsStack.Visibility = Visibility.Collapsed;
-		LyricsUnavailable.Text = ((status == "Instrumentaltitel") ? "Instrumentaltitel — kein Gesang" : "Keine passenden Lyrics verfügbar. Rechtsklick für Suche oder Import.");
+		LyricsUnavailable.Text = UnavailableLyricsMessage(status, _settings.AutoLyricsSearch);
 		LyricsUnavailable.Visibility = Visibility.Visible;
 		TitleRegion.Visibility = Visibility.Visible;
 	}
@@ -1157,6 +1169,7 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private bool ConfigureLyricMotion()
 	{
+		_lyricMotion.SetAnimationMode(_settings.LyricsAnimationMode);
 		return _lyricMotion.Configure(LyricsViewportWidth, _settings.LyricsScale, _settings.HighContrastLyrics, _settings.LyricsGlow);
 	}
 

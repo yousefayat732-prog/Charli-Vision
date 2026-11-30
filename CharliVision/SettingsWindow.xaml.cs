@@ -609,6 +609,11 @@ public partial class SettingsWindow : Window, IComponentConnector
 		{
 			_settings.LyricsScale = v;
 		});
+		Choice(parent2, "Textanimation", new[] { ("Klassisch", "Classic"), ("Liquid-Welle", "Liquid"), ("Pulse", "Pulse") }, WordMotionCurve.NormalizeMode(_settings.LyricsAnimationMode), v =>
+		{
+			_settings.LyricsAnimationMode = v;
+			_host.ApplyControlSettings();
+		});
 		Slider(parent2, "Glow-Intensität", _settings.LyricsGlow, 0.0, 1.0, 0.05, "", (double v) =>
 		{
 			_settings.LyricsGlow = v;

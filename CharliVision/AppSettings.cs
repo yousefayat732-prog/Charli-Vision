@@ -82,6 +82,8 @@ public sealed class AppSettings
 
 	public double LyricsScale { get; set; } = 1.0;
 
+	public string LyricsAnimationMode { get; set; } = "Classic";
+
 	public double LyricsSpacing { get; set; }
 
 	public double AudioSensitivity { get; set; } = 1.0;

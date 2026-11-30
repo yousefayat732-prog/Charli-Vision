@@ -56,6 +56,82 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("Lyrics animation modes persist and handle Unicode across color modes", () =>
+        {
+            string root = Path.Combine(Path.GetTempPath(), "vision-animation-settings-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string file = Path.Combine(root, "settings.json");
+                SettingsStore.SaveTo(file, new AppSettings { LyricsAnimationMode = "Liquid" });
+                if (SettingsStore.LoadFrom(file).LyricsAnimationMode != "Liquid") return false;
+                foreach (var color in new[] { "White", "Black" })
+                {
+                    var canvas = new Canvas(); var motion = new LyricMotion(canvas);
+                    motion.Configure(570, 1, false, .5);
+                    motion.ConfigureBlack(BlackInkOptions.From(new AppSettings { LyricsTextColor = color }), Colors.CornflowerBlue);
+                    var lines = new[] { new LyricLine(TimeSpan.Zero, "e\u0301lan", new[] { new LyricWord(TimeSpan.Zero, TimeSpan.FromSeconds(2), "e\u0301lan") }) };
+                    motion.Show(lines, 0, 0, 0); motion.SetAnimationMode("Liquid"); motion.SetPlayback(TimeSpan.FromSeconds(.7), true);
+                    var run = (Run)((TextBlock)canvas.Children[0]).Inlines.FirstInline;
+                    if (run.TextEffects.Count != 4) return false;
+                    motion.SetAnimationMode("Pulse"); motion.SetPlayback(TimeSpan.FromSeconds(2), true);
+                    if (run.TextEffects.Count != 0) return false;
+                    motion.Clear();
+                }
+                return true;
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        });
+        Check("Lyrics animation modes switch and clear per-character effects", () =>
+        {
+            var canvas = new Canvas();
+            var motion = new LyricMotion(canvas);
+            motion.Configure(570, 1, false, .5);
+            var lines = new[] { new LyricLine(TimeSpan.Zero, "Welle", new[] { new LyricWord(TimeSpan.Zero, TimeSpan.FromSeconds(2), "Welle") }) };
+            motion.Show(lines, 0, 0, 0);
+            var text = (TextBlock)canvas.Children[0];
+            var run = (Run)text.Inlines.FirstInline;
+            motion.SetAnimationMode("Liquid");
+            motion.SetPlayback(TimeSpan.FromSeconds(.6), true);
+            bool wave = run.TextEffects.Count == 5 && run.TextEffects.Select(effect => effect.Transform.Value.OffsetY).Distinct().Count() > 1;
+            motion.SetAnimationMode("Pulse");
+            motion.SetPlayback(TimeSpan.FromSeconds(1), true);
+            bool pulse = run.TextEffects.Count == 1 && run.TextEffects[0].Transform.Value.OffsetY < 0;
+            motion.SetPlayback(TimeSpan.FromSeconds(1), false);
+            bool reduced = run.TextEffects.Count == 0;
+            motion.SetAnimationMode("Classic");
+            motion.SetPlayback(TimeSpan.FromSeconds(.5), true);
+            bool classic = run.TextEffects.Count == 1;
+            motion.Clear();
+            return wave && pulse && reduced && classic && WordMotionCurve.NormalizeMode("unknown") == "Classic";
+        });
+        Check("Lyrics: forbidden provider pauses requests and preserves fallback", () =>
+        {
+            int blockedCalls = 0;
+            using var transport = new StubLyricsHttp((req, ct) =>
+            {
+                if (req.RequestUri?.Host == "lrclib.net")
+                {
+                    blockedCalls++;
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+                }
+                return Task.FromResult(StubLyricsHttp.Json("{\"lyrics\":\"Fallback text\"}"));
+            });
+            using var service = new LyricsService(transport);
+            service.ConfigureOmni(new AppSettings { OmniLrclib = true, OmniBetter = false, OmniOvh = true });
+            var first = Task.Run(() => service.GetAsync("Example One", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+            var second = Task.Run(() => service.GetAsync("Example Two", "Sample Singer", "", TimeSpan.FromSeconds(181), CancellationToken.None)).GetAwaiter().GetResult();
+            return blockedCalls == 1 && first.Quality == "Plain" && second.Quality == "Plain";
+        });
+        Check("Lyrics: unavailable message distinguishes provider errors and instrumental tracks", () =>
+        {
+            string retry = MainWindow.UnavailableLyricsMessage("Lyrics-Anbieter derzeit nicht erreichbar / Rate-Limit", true);
+            string manual = MainWindow.UnavailableLyricsMessage("Lyrics-Anbieter derzeit nicht erreichbar", false);
+            string missing = MainWindow.UnavailableLyricsMessage("Kein ausreichend passender Liedtext gefunden", true);
+            return retry.Contains("Erneuter Versuch", StringComparison.Ordinal) &&
+                   !manual.Contains("Erneuter Versuch", StringComparison.Ordinal) &&
+                   missing.Contains("Keine passenden Lyrics", StringComparison.Ordinal) &&
+                   MainWindow.UnavailableLyricsMessage("Instrumentaltitel", true).Contains("kein Gesang", StringComparison.Ordinal);
+        });
         Check("Lyrics: forced refresh retains better in-memory lyrics after provider failure", () =>
         {
             string root = Path.Combine(Path.GetTempPath(), "vision-lyrics-refresh-" + Guid.NewGuid().ToString("N"));

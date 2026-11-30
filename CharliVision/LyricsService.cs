@@ -765,9 +765,11 @@ public sealed class LyricsService : IDisposable
 			}
 			throw new ProviderCooldownException();
 		}
-		if(provider=="Better Lyrics" && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+		if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            _betterAuthorizationUnavailable=true;
+            if (provider == "Better Lyrics") _betterAuthorizationUnavailable = true;
+            else if (provider == "LRCLIB") _lrclibRetryAfter = DateTimeOffset.UtcNow.AddHours(1);
+            else if (provider == "lyrics.ovh") _ovhRetryAfter = DateTimeOffset.UtcNow.AddHours(1);
             throw new ProviderCooldownException();
         }
         response.EnsureSuccessStatusCode();

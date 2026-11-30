@@ -10,4 +10,12 @@ internal static class WordMotionCurve
     private static double Ease(double t) { t = Unit(t); return t * t * (3 - 2 * t); }
     internal static double Lift(double progress, double durationSeconds) => Peak(durationSeconds) * Ease(progress);
     internal static double Landing(double elapsedMs, double durationSeconds) => Peak(durationSeconds) * (1 - Ease(elapsedMs / LandingMs(durationSeconds)));
+    internal static double Pulse(double progress, double durationSeconds) => Peak(durationSeconds) * Math.Sin(Math.PI * Unit(progress));
+    internal static double Wave(double progress, int index, int count)
+    {
+        double p = Unit(progress);
+        double phase = count > 1 ? Math.Clamp((double)index / (count - 1), 0, 1) : 0;
+        return Math.Sin(Math.PI * p) * Math.Sin(2 * Math.PI * (p - phase * .45));
+    }
+    internal static string NormalizeMode(string? mode) => mode is "Liquid" or "Pulse" ? mode : "Classic";
 }
