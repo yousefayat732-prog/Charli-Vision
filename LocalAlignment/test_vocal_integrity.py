@@ -22,7 +22,13 @@ with tempfile.TemporaryDirectory() as td:
     r.write_text(json.dumps({'url':m.URL,'sha256':m.EXPECTED_SHA256}))
     assert not m.ready(td,True), 'tampered model with pinned receipt must be rejected'
     invoked=[]
-    with patch.object(m.urllib.request,'urlopen',return_value=Remote()), patch.dict(sys.modules,{'torch':types.SimpleNamespace(load=lambda *a,**kw:invoked.append(True))}):
+    fake_torch=types.SimpleNamespace(load=lambda *a,**kw:invoked.append(True),is_tensor=lambda value:True)
+    with patch.dict(sys.modules,{'torch':fake_torch}):
+        try: m.load_pinned_checkpoint(p)
+        except ValueError as ex: assert 'checksum mismatch' in str(ex)
+        else: raise AssertionError('tampered checkpoint was loaded')
+    assert not invoked, 'tampered checkpoint must be rejected before torch.load'
+    with patch.object(m.urllib.request,'urlopen',return_value=Remote()), patch.dict(sys.modules,{'torch':fake_torch}):
         try: m.install(td)
         except ValueError as ex: assert 'checksum mismatch' in str(ex)
         else: raise AssertionError('bad download was accepted')

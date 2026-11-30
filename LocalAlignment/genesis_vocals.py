@@ -18,6 +18,17 @@ def paths(cache):
     return root/"hdemucs_high_musdbhq_only.pt",root/"receipt.json"
 def sha(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+def load_pinned_checkpoint(path):
+    # Hash and load through the same open handle so a path replacement cannot
+    # switch the checkpoint between validation and deserialization.
+    import torch
+    with path.open("rb") as checkpoint:
+        if os.fstat(checkpoint.fileno()).st_size!=EXPECTED_BYTES:raise ValueError("Invalid vocal model size")
+        if hashlib.file_digest(checkpoint,"sha256").hexdigest()!=EXPECTED_SHA256:raise ValueError("Vocal model checksum mismatch")
+        checkpoint.seek(0)
+        state=torch.load(checkpoint,map_location="cpu",weights_only=True)
+    if not isinstance(state,dict) or not state or not all(torch.is_tensor(v) for v in state.values()):raise ValueError("Invalid tensor checkpoint")
+    return state
 def ready(cache,verify=False):
     p,r=paths(cache)
     try:
@@ -47,9 +58,7 @@ def install(cache):
         if count!=EXPECTED_BYTES:raise ValueError("Incomplete asset")
         if h.hexdigest()!=EXPECTED_SHA256:raise ValueError("Vocal model checksum mismatch")
         # Restrict loaded objects; only the pinned vendor model is accepted.
-        import torch
-        state=torch.load(tmp,map_location="cpu",weights_only=True)
-        if not isinstance(state,dict) or not state or not all(torch.is_tensor(v) for v in state.values()):raise ValueError("Invalid tensor checkpoint")
+        state=load_pinned_checkpoint(tmp)
         del state
         tmp.replace(p)
         rec=r.with_suffix(".tmp")
@@ -67,13 +76,13 @@ def isolate(audio,cache,threads):
     import torchaudio
     import numpy as np
     from faster_whisper.audio import decode_audio
-    if not ready(cache,True):raise ValueError("Install the optional vocal model first")
+    if not ready(cache):raise ValueError("Install the optional vocal model first")
     torch.set_num_threads(max(1,min(4,threads)))
     left,right=decode_audio(str(audio),sampling_rate=44100,split_stereo=True)
     if left.size!=right.size or not 0<left.size<=480*44100:raise ValueError("Invalid audio duration")
     mix=torch.from_numpy(np.stack([left,right]).astype(np.float32))
     model=torchaudio.models.hdemucs_high(sources=["drums","bass","other","vocals"])
-    model.load_state_dict(torch.load(paths(cache)[0],map_location="cpu",weights_only=True))
+    model.load_state_dict(load_pinned_checkpoint(paths(cache)[0]))
     model.eval()
     ref=mix.mean(0);mu=ref.mean();std=ref.std().clamp_min(1e-6)
     mix=(mix-mu)/std
