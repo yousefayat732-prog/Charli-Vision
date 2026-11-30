@@ -7,7 +7,11 @@ try {
     $private = Join-Path $root 'test-private.pem'
     $public = Join-Path $root 'test-public.pem'
     $wrong = Join-Path $root 'test-wrong-public.pem'
-    [IO.File]::WriteAllText($private,$key1.ExportPkcs8PrivateKeyPem())
+    $secret=[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    $password=ConvertTo-SecureString $secret -AsPlainText -Force
+    $pbe=[Security.Cryptography.PbeParameters]::new([Security.Cryptography.PbeEncryptionAlgorithm]::Aes256Cbc,[Security.Cryptography.HashAlgorithmName]::SHA256,600000)
+    [IO.File]::WriteAllText($private,$key1.ExportEncryptedPkcs8PrivateKeyPem($secret,$pbe))
+    $secret=$null
     [IO.File]::WriteAllText($public,$key1.ExportSubjectPublicKeyInfoPem())
     [IO.File]::WriteAllText($wrong,$key2.ExportSubjectPublicKeyInfoPem())
     $id='CharliVision.Test'; $version='1.0.0'; $name="$id-$version-full.nupkg"
@@ -22,15 +26,18 @@ try {
         if (-not $rejected) { throw 'Expected rejection did not occur.' }
         if (Test-Path "$feed.sig") { throw 'Rejected request left a signature.' }
     }
-    ExpectRejection { & $signer -FeedPath $feed -PrivateKeyPath $private -TrustedPublicKeyPath $wrong -Version $version -PackageId $id }
-    & $signer -FeedPath $feed -PrivateKeyPath $private -TrustedPublicKeyPath $public -Version $version -PackageId $id
+    $wrongPassword=ConvertTo-SecureString 'intentionally wrong test password' -AsPlainText -Force
+    ExpectRejection { & $signer -FeedPath $feed -PrivateKeyPath $private -PrivateKeyPassword $wrongPassword -TrustedPublicKeyPath $public -Version $version -PackageId $id }
+    $wrongPassword.Dispose()
+    ExpectRejection { & $signer -FeedPath $feed -PrivateKeyPath $private -PrivateKeyPassword $password -TrustedPublicKeyPath $wrong -Version $version -PackageId $id }
+    & $signer -FeedPath $feed -PrivateKeyPath $private -PrivateKeyPassword $password -TrustedPublicKeyPath $public -Version $version -PackageId $id
     $signature=[Convert]::FromBase64String([IO.File]::ReadAllText("$feed.sig"))
     if (-not $key1.VerifyData([IO.File]::ReadAllBytes($feed),$signature,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pss)) { throw 'Signature verification failed.' }
     Remove-Item -LiteralPath "$feed.sig"
     [IO.File]::WriteAllText($package,'controlled test packagE')
-    ExpectRejection { & $signer -FeedPath $feed -PrivateKeyPath $private -TrustedPublicKeyPath $public -Version $version -PackageId $id }
+    ExpectRejection { & $signer -FeedPath $feed -PrivateKeyPath $private -PrivateKeyPassword $password -TrustedPublicKeyPath $public -Version $version -PackageId $id }
     Write-Output 'PASS: trusted signing, wrong key rejection and same-size package tampering.'
 } finally {
-    $key1.Dispose(); $key2.Dispose()
+    $key1.Dispose(); $key2.Dispose(); if($null -ne $password){$password.Dispose()}
     if ((Resolve-Path -LiteralPath $root).Path.StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

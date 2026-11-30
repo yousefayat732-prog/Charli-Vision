@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$PrivateKeyPath,
     [Parameter(Mandatory=$true)][string]$TrustedPublicKeyPath,
     [Parameter(Mandatory=$true)][string]$Version,
-    [string]$PackageId = 'CharliVision.Desktop'
+    [string]$PackageId = 'CharliVision.Desktop',
+    [Security.SecureString]$PrivateKeyPassword
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Only stable three-part versions can be signed.' }
@@ -35,7 +36,19 @@ if ($full -ne 1) { throw 'Exactly one full package is required.' }
 $signer = [Security.Cryptography.RSA]::Create()
 $verifier = [Security.Cryptography.RSA]::Create()
 try {
-    $signer.ImportFromPem([IO.File]::ReadAllText($key))
+    $pem=[IO.File]::ReadAllText($key)
+    if($pem -notmatch '-----BEGIN ENCRYPTED PRIVATE KEY-----'){throw 'Only encrypted PKCS#8 private keys are accepted.'}
+    $ownPassword=$null -eq $PrivateKeyPassword
+    if($ownPassword){$PrivateKeyPassword=Read-Host 'Offline release signing passphrase' -AsSecureString}
+    $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($PrivateKeyPassword)
+    try{
+        $password=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+        $signer.ImportFromEncryptedPem($pem,$password)
+    }finally{
+        $password=$null
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+        if($ownPassword){$PrivateKeyPassword.Dispose()}
+    }
     $verifier.ImportFromPem([IO.File]::ReadAllText($public))
     $hash = [Security.Cryptography.HashAlgorithmName]::SHA256
     $padding = [Security.Cryptography.RSASignaturePadding]::Pss
