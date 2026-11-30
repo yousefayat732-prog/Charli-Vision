@@ -303,7 +303,7 @@ public sealed class LyricsService : IDisposable
 	{
 		LyricResult? best = null;
 		bool lrclibError = false;
-		bool providerError = (_enableBetter && DateTimeOffset.UtcNow < _betterLyricsRetryAfter) ||
+		bool providerError = (_enableBetter && BetterEligible(title, duration) && DateTimeOffset.UtcNow < _betterLyricsRetryAfter) ||
 			(_enableOvh && VersionKey(title).Length == 0 && DateTimeOffset.UtcNow < _ovhRetryAfter);
 		if (_enableLrclib && DateTimeOffset.UtcNow >= _lrclibRetryAfter)
 		{
@@ -595,12 +595,14 @@ public sealed class LyricsService : IDisposable
 		return LyricResult.Unavailable(lrclibError || providerError ? "Lyrics-Anbieter derzeit nicht erreichbar / Rate-Limit" : "Kein ausreichend passender Liedtext gefunden");
 	}
 
+	private static bool BetterEligible(string title, TimeSpan? duration) =>
+		duration.HasValue && duration.Value.TotalSeconds > 10.0 && duration.Value.TotalSeconds < 3600.0 && VersionKey(title).Length == 0;
+
 	private async Task<LyricResult?> SearchBetterLyricsCacheAsync(string title, string artist, string album, TimeSpan? duration, CancellationToken token)
 	{
 		if (duration.HasValue)
 		{
-			double totalSeconds = duration.GetValueOrDefault().TotalSeconds;
-			if (totalSeconds > 10.0 && totalSeconds < 3600.0 && VersionKey(title).Length <= 0)
+			if (BetterEligible(title, duration))
 			{
 				string url = "https://api.betterlyrics.org/getLyrics?s=" + Uri.EscapeDataString(title) + "&a=" + Uri.EscapeDataString(PrimaryArtist(artist)) + "&al=" + Uri.EscapeDataString(album ?? "") + "&d=" + Math.Round(duration.Value.TotalSeconds).ToString(CultureInfo.InvariantCulture);
 				LastProviderAttempts++;

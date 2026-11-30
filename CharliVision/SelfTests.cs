@@ -334,9 +334,10 @@ public static class SelfTests
             service.ConfigureOmni(new AppSettings { OmniLrclib = false, OmniBetter = true, OmniOvh = false });
             Task.Run(() => service.GetAsync("Example One", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
             Task.Run(() => service.GetAsync("Example Two", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+            var ineligible = Task.Run(() => service.GetAsync("Example Without Duration", "Sample Singer", "", null, CancellationToken.None)).GetAwaiter().GetResult();
             var field = typeof(LyricsService).GetField("_betterLyricsRetryAfter", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var deadline = (DateTimeOffset)field.GetValue(service)!;
-            if (calls != 1 || deadline <= DateTimeOffset.UtcNow || deadline > DateTimeOffset.UtcNow.AddHours(1.1)) return false;
+            if (calls != 1 || ineligible.Status.Contains("nicht erreichbar", StringComparison.OrdinalIgnoreCase) || deadline <= DateTimeOffset.UtcNow || deadline > DateTimeOffset.UtcNow.AddHours(1.1)) return false;
             field.SetValue(service, DateTimeOffset.UtcNow.AddSeconds(-1));
             Task.Run(() => service.GetAsync("Example Three", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
             return calls == 2;
