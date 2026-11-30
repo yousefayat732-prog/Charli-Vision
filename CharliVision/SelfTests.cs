@@ -56,6 +56,27 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("Playback clock: two-hour simulated timeline has no cumulative drift", () =>
+        {
+            var clock = new PrecisionPlaybackClock();
+            long startTicks = PrecisionPlaybackClock.Stamp(), frequency = Stopwatch.Frequency;
+            var startUtc = DateTimeOffset.UtcNow;
+            var duration = TimeSpan.FromSeconds(8000);
+            double maximumErrorMs = 0;
+            for (int second = 0; second <= 7200; second += 5)
+            {
+                double sourceSeconds = second == 0 ? 0 : second - .2;
+                var sample = new PlaybackClock(TimeSpan.FromSeconds(sourceSeconds), duration, startUtc.AddSeconds(sourceSeconds), Playing: true, Valid: true);
+                clock.Update(sample, 1, startTicks + second * frequency, startUtc.AddSeconds(second), newTrack: second == 0);
+                for (int offset = 0; offset < 5 && second + offset <= 7200; offset++)
+                {
+                    var position = clock.Estimated(startTicks + (second + offset) * frequency);
+                    if (!position.HasValue) return false;
+                    maximumErrorMs = Math.Max(maximumErrorMs, Math.Abs(position.Value.TotalMilliseconds - (second + offset) * 1000.0));
+                }
+            }
+            return maximumErrorMs <= 100;
+        });
         Check("Lyrics animation settings buttons select all three modes", () =>
         {
             var host = new MainWindow();
