@@ -117,6 +117,15 @@ def select_separation(raw,other):
     if n<2:return m>=2 and other["mean_confidence"]>=.60
     return m>=max(2,round(n*.8)) and m<=max(n+8,round(n*1.6)) and other["coverage"]>=raw["coverage"]-.05 and other["mean_confidence"]>=raw["mean_confidence"]+.05
 
+def select_sparse_vad_retry(raw,other,duration):
+    # Speech-only VAD may discard sustained singing. Require strong model
+    # confidence and coverage gains before preferring the unfiltered draft.
+    n=raw["matched_words"];m=other["matched_words"]
+    return (duration>=12 and n>=2 and n/duration<.25 and
+        m>=max(6,n*2) and m<=duration*3.5 and
+        other["coverage"]>=raw["coverage"] and
+        other["mean_confidence"]>=max(.80,raw["mean_confidence"]+.03))
+
 def run(args):
     audio=Path(args.audio).resolve(strict=True)
     output=Path(args.output).resolve()
@@ -138,6 +147,10 @@ def run(args):
     if not args.live and result["matched_words"]<2:
         progress(50,"Retry without speech-only VAD for sustained sung vowels")
         result=recognize(engine,samples,args,False,vad=False)
+    elif not args.live and args.profile!="Eco" and duration>=12 and result["matched_words"]/duration<.25:
+        progress(50,"Check sparse singing without speech-only VAD")
+        unfiltered=recognize(engine,samples,args,False,vad=False)
+        if select_sparse_vad_retry(result,unfiltered,duration):result=unfiltered
     result["separation"]="not_used"
     if not args.live and args.profile!="Eco" and args.separation!="off" and (
         args.separation=="always" or result["mean_confidence"]<.75 or result["coverage"]<.85 or result["matched_words"]<2):

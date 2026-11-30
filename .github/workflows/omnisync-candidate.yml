@@ -25,6 +25,11 @@ jobs:
         run: |
           python LocalAlignment/test_vocal_integrity.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify sparse singing retry safeguards
+        shell: pwsh
+        run: |
+          python LocalAlignment/test_transcription_retry.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify release-feed signing safeguards
         shell: pwsh
         run: ./tools/Test-ReleaseFeedSigner.ps1
