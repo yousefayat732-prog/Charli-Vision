@@ -754,6 +754,12 @@ public sealed class LyricsService : IDisposable
 		{
 			return null;
 		}
+		// Better Lyrics returns 401 for a cache miss when uncached queries require a key.
+		// This is specific to the requested song, not a provider-wide outage.
+		if (provider == "Better Lyrics" && response.StatusCode == HttpStatusCode.Unauthorized &&
+			response.Headers.TryGetValues("x-auth-mode", out var authModes) && authModes.Any(x => x.Equals("cache", StringComparison.OrdinalIgnoreCase)) &&
+			response.Headers.TryGetValues("x-cache-status", out var cacheStates) && cacheStates.Any(x => x.Equals("MISS", StringComparison.OrdinalIgnoreCase)))
+			return null;
 		if (response.StatusCode == HttpStatusCode.TooManyRequests)
 		{
 			DateTimeOffset dateTimeOffset = RateLimitDeadline(response.Headers.RetryAfter, DateTimeOffset.UtcNow);

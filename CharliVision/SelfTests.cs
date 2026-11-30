@@ -342,6 +342,29 @@ public static class SelfTests
             Task.Run(() => service.GetAsync("Example Three", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
             return calls == 2;
         });
+        Check("Lyrics: Better Lyrics cache miss does not disable later cached songs", () =>
+        {
+            int calls = 0;
+            using var transport = new StubLyricsHttp((req, ct) =>
+            {
+                calls++;
+                if (calls == 1)
+                {
+                    var miss = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                    miss.Headers.TryAddWithoutValidation("x-auth-mode", "cache");
+                    miss.Headers.TryAddWithoutValidation("x-cache-status", "MISS");
+                    return Task.FromResult(miss);
+                }
+                return Task.FromResult(StubLyricsHttp.Json(JsonSerializer.Serialize(new {
+                    ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p begin=\"1.000\" end=\"2.000\"><span begin=\"1.000\" end=\"2.000\">Timed lyric</span></p></div></body></tt>"
+                })));
+            });
+            using var service = new LyricsService(transport);
+            service.ConfigureOmni(new AppSettings { OmniLrclib = false, OmniBetter = true, OmniOvh = false });
+            var missing = Task.Run(() => service.GetAsync("Uncached Song", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+            var cached = Task.Run(() => service.GetAsync("Cached Song", "Sample Singer", "", TimeSpan.FromSeconds(180), CancellationToken.None)).GetAwaiter().GetResult();
+            return calls == 2 && missing.Quality == "Keine" && !missing.Status.Contains("nicht erreichbar", StringComparison.OrdinalIgnoreCase) && cached.Quality == "Word";
+        });
         Check("Lyrics: forced refresh retains better in-memory lyrics after provider failure", () =>
         {
             string root = Path.Combine(Path.GetTempPath(), "vision-lyrics-refresh-" + Guid.NewGuid().ToString("N"));
