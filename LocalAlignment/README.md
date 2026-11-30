@@ -1,8 +1,12 @@
 # CHARLI VISION — LOCAL FORCED ALIGNMENT (2026-11-21)
 
 ## Existing WPF app, optional offline AI
-Engine: WhisperX 3.8.6, Python 3.11.11, PyTorch 2.8.0+cpu,
-imageio-ffmpeg 0.6.0, faster-whisper tiny.en as independent text check.
+V12.3 engine: isolated Python 3.11.18, PyTorch 2.15.0+cpu,
+TorchAudio 2.11.0+cpu CTC alignment and pinned Faster-Whisper ASR.
+The application requires the exact hashed runtime lock and isolated Python mode.
+The English alignment checkpoint is MIT; VoxPopuli checkpoints for German,
+Spanish, French and Italian are CC BY-NC 4.0 (noncommercial use only).
+See THIRD_PARTY_NOTICES.md. Model integrity is verified before inference.
 Only explicitly selected legal WAV/MP3/FLAC/M4A plus own TXT/LRC.
 No Spotify recording, no password access, no audio uploads.
 Python runs only when invoked, with a maximum of four CPU threads.

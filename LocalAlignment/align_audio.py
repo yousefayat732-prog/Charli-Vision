@@ -64,18 +64,9 @@ def verify_own_lyrics(samples, lines: list[str], language: str, cache: Path) -> 
 
                        cpu_threads=min(4, max(1, os.cpu_count() or 4)),
                        num_workers=1)
-    transcript, _ = asr.transcribe(
-        samples, language=language, beam_size=5, temperature=0.0,
-        condition_on_previous_text=False, vad_filter=False)
-    spoken = " ".join(segment.text for segment in transcript)
+    similarity = independent_text_similarity(asr, samples, lines, language)
     del asr
     gc.collect()
-    expected_tokens = [normalized(w) for w in " ".join(lines).split()]
-    actual_tokens = [normalized(w) for w in spoken.split()]
-    expected_tokens = [w for w in expected_tokens if w]
-    actual_tokens = [w for w in actual_tokens if w]
-    similarity = SequenceMatcher(
-        None, expected_tokens, actual_tokens, autojunk=False).ratio()
     # Strong mismatch: refuse confident word highlighting, rather than
     # forcing unrelated lyric tokens onto arbitrary audio.
     if similarity < 0.50:
@@ -83,6 +74,25 @@ def verify_own_lyrics(samples, lines: list[str], language: str, cache: Path) -> 
                          "(lokaler Vergleich: "+str(round(similarity, 2))+"). "
                          "Bitte dieselbe Songversion und Sprache auswählen.")
     return round(similarity, 4)
+
+def independent_text_similarity(asr, samples, lines, language):
+    expected = [w for w in (normalized(t) for t in " ".join(lines).split()) if w]
+    def recognize(vad):
+        segments, _ = asr.transcribe(
+            samples, language=language, beam_size=5, temperature=0.0,
+            condition_on_previous_text=False, vad_filter=vad)
+        spoken = " ".join(segment.text for segment in segments
+                          if not (getattr(segment, "no_speech_prob", 0) > .65
+                                  and getattr(segment, "avg_logprob", 0) < -.75))
+        actual = [w for w in (normalized(t) for t in spoken.split()) if w]
+        return SequenceMatcher(None, expected, actual, autojunk=False).ratio()
+    score = recognize(False)
+    if score < .50:
+        # Some songs yield better independent speech recognition after VAD.
+        # Neither attempt receives the supplied lyrics as an ASR prompt.
+        score = max(score, recognize(True))
+    return score
+
 
 def validate_paths(audio: Path, lyrics: Path, output: Path, cache: Path) -> None:
     if audio.suffix.lower() not in SUPPORTED_AUDIO or not audio.is_file():

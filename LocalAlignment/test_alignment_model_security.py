@@ -61,5 +61,23 @@ class AlignmentExport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Duplicate alignment index"):
             export_alignment(["first"],[row,row],2)
 
+class IndependentTextCheck(unittest.TestCase):
+    def score(self, raw, filtered, expected):
+        from align_audio import independent_text_similarity
+        calls=[]
+        class ASR:
+            def transcribe(self, samples, **kwargs):
+                self_args=kwargs
+                assert "initial_prompt" not in self_args
+                calls.append(kwargs["vad_filter"])
+                return [types.SimpleNamespace(text=filtered if calls[-1] else raw)],None
+        return independent_text_similarity(ASR(), [], [expected], "en"),calls
+    def test_strong_match_does_not_repeat(self):
+        self.assertEqual(self.score("hello world","wrong","hello world"),(1.0,[False]))
+    def test_vad_retry_when_initial_transcript_fails(self):
+        self.assertEqual(self.score("wrong","hello world","hello world"),(1.0,[False,True]))
+    def test_both_wrong_still_fail(self):
+        self.assertEqual(self.score("wrong","unrelated","hello world"),(0.0,[False,True]))
+
 if __name__=="__main__":
     unittest.main()
