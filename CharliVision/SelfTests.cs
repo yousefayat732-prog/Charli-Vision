@@ -56,6 +56,33 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("Lyrics animation settings buttons select all three modes", () =>
+        {
+            var host = new MainWindow();
+            var settings = (AppSettings)(typeof(MainWindow).GetField("_settings", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(host) ?? throw new InvalidOperationException("Settings unavailable"));
+            var keyWindow = new Window();
+            new WindowInteropHelper(keyWindow).EnsureHandle();
+            using var hotkeys = new HotkeyManager(keyWindow, settings, _ => { }, _ => { });
+            var dialog = new SettingsWindow(host, settings, hotkeys, suppressPersistenceForQa: true);
+            var select = typeof(SettingsWindow).GetMethod("Select", BindingFlags.Instance | BindingFlags.NonPublic) ?? throw new InvalidOperationException("Settings navigation unavailable");
+            select.Invoke(dialog, new object[] { "Lyrics" });
+            static IEnumerable<System.Windows.Controls.Button> Buttons(DependencyObject parent)
+            {
+                foreach (object child in LogicalTreeHelper.GetChildren(parent))
+                {
+                    if (child is System.Windows.Controls.Button button) yield return button;
+                    if (child is DependencyObject node) foreach (var nested in Buttons(node)) yield return nested;
+                }
+            }
+            foreach (var item in new[] { (Label: "Liquid-Welle", Value: "Liquid"), (Label: "Pulse", Value: "Pulse"), (Label: "Klassisch", Value: "Classic") })
+            {
+                var button = Buttons(dialog).FirstOrDefault(x => x.Content is string label && label == item.Label);
+                if (button == null) return false;
+                button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                if (settings.LyricsAnimationMode != item.Value) return false;
+            }
+            return true;
+        });
         Check("Liquid text handles Arabic and emoji without splitting grapheme clusters", () =>
         {
             foreach (string text in new[] { "سلام", "A👩‍🎤B", "e\u0301lan" })
