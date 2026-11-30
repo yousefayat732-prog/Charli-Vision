@@ -32,7 +32,7 @@ internal sealed class PersistentLyricsCache
 
     internal static bool Eligible(LyricResult value)
     {
-        if (value == null || !(value.Source == "LRCLIB" || value.Source == "LRCLIB (gewählt)" || value.Source == "LRCLIB (erweiterte Suche)")) return false;
+        if (value == null || !(value.Source == "LRCLIB" || value.Source == "LRCLIB (gewählt)" || value.Source == "LRCLIB (erweiterte Suche)" || value.Source == "LRCLIB (alternative Metadaten)")) return false;
         if (!value.Synchronized) return value.Quality == "Plain" && !string.IsNullOrWhiteSpace(value.PlainText) && value.PlainText.Length <= 70000;
         if (value.Quality is not ("Word" or "Line") || value.Lines == null || value.Lines.Count is < 1 or > 3000) return false;
         TimeSpan previous = TimeSpan.Zero;

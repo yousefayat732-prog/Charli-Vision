@@ -56,6 +56,19 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("Lyrics: alternative metadata results survive a cache restart", () =>
+        {
+            string root = Path.Combine(Path.GetTempPath(), "vision-alt-cache-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string key = LyricsService.SongKey("Example Song", "Example Artist", "Album", TimeSpan.FromSeconds(180));
+                var result = new LyricResult(new[] { new LyricLine(TimeSpan.FromSeconds(1), "Sample line") }, "line", true, "LRCLIB (alternative Metadaten)", "Line");
+                new PersistentLyricsCache(root).Write(key, result);
+                var loaded = new PersistentLyricsCache(root).Read(key);
+                return loaded?.Quality == "Line" && loaded.Lines.Count == 1 && loaded.Lines[0].Text == "Sample line";
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        });
         Check("Lyrics metadata rejects conflicting featured artists without rejecting missing collaborator metadata", () =>
         {
             using var matching = JsonDocument.Parse("{\"trackName\":\"Test Song\",\"artistName\":\"Artist Alpha & Guest Beta\",\"duration\":180}");
