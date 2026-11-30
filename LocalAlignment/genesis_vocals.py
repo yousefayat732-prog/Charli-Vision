@@ -12,6 +12,7 @@ import shutil
 
 URL="https://download.pytorch.org/torchaudio/models/hdemucs_high_musdbhq_only.pt"
 EXPECTED_BYTES=334697255
+EXPECTED_SHA256="85ce4420e0852344b816487b4c4bb821bd406376b93bf684b2b76aa56404c46a"
 def paths(cache):
     root=Path(cache).resolve()/"genesis-vocals"
     return root/"hdemucs_high_musdbhq_only.pt",root/"receipt.json"
@@ -21,8 +22,8 @@ def ready(cache,verify=False):
     p,r=paths(cache)
     try:
         rec=json.loads(r.read_text(encoding="utf-8"))
-        return p.is_file() and p.stat().st_size==EXPECTED_BYTES and rec.get("url")==URL and (
-            not verify or rec.get("sha256")==sha(p))
+        return p.is_file() and p.stat().st_size==EXPECTED_BYTES and rec.get("url")==URL and rec.get("sha256")==EXPECTED_SHA256 and (
+            not verify or sha(p)==EXPECTED_SHA256)
     except (OSError,ValueError):return False
 def progress(p,msg):print(f"PROGRESS\t{p}\t{msg}",flush=True)
 def install(cache):
@@ -44,14 +45,15 @@ def install(cache):
                 percent=int(count/EXPECTED_BYTES*90)
                 if percent!=last and percent%5==0:progress(percent,"Downloading optional vocal model");last=percent
         if count!=EXPECTED_BYTES:raise ValueError("Incomplete asset")
-        # Only tensor weights are accepted; never unpickle arbitrary model objects.
+        if h.hexdigest()!=EXPECTED_SHA256:raise ValueError("Vocal model checksum mismatch")
+        # Restrict loaded objects; only the pinned vendor model is accepted.
         import torch
         state=torch.load(tmp,map_location="cpu",weights_only=True)
         if not isinstance(state,dict) or not state or not all(torch.is_tensor(v) for v in state.values()):raise ValueError("Invalid tensor checkpoint")
         del state
         tmp.replace(p)
         rec=r.with_suffix(".tmp")
-        rec.write_text(json.dumps({"url":URL,"bytes":count,"sha256":h.hexdigest(),"verification":"vendor HTTPS + fixed size + tensor-only load + local SHA256; no published upstream SHA256 available"}),encoding="utf-8")
+        rec.write_text(json.dumps({"url":URL,"bytes":count,"sha256":h.hexdigest(),"verification":"vendor HTTPS + pinned SHA256 + tensor-only load"}),encoding="utf-8")
         rec.replace(r)
         progress(100,"Hybrid Demucs model installed; local checksum recorded")
     finally:

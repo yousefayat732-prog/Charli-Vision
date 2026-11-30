@@ -20,6 +20,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet publish CharliVision.csproj -c Release -r win-x64 --self-contained true --no-restore -warnaserror -p:PublishSingleFile=false -o "$env:RUNNER_TEMP/vision-publish"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify vocal model integrity checks
+        shell: pwsh
+        run: |
+          python LocalAlignment/test_vocal_integrity.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Isolated self tests and synthetic WPF QA
         shell: pwsh
         run: |
