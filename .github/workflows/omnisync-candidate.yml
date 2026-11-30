@@ -25,6 +25,9 @@ jobs:
         run: |
           python LocalAlignment/test_vocal_integrity.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify release-feed signing safeguards
+        shell: pwsh
+        run: ./tools/Test-ReleaseFeedSigner.ps1
       - name: Isolated self tests and synthetic WPF QA
         shell: pwsh
         run: |
