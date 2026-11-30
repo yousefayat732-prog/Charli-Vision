@@ -17,5 +17,7 @@ internal static class WordMotionCurve
         double phase = count > 1 ? Math.Clamp((double)index / (count - 1), 0, 1) : 0;
         return Math.Sin(Math.PI * p) * Math.Sin(2 * Math.PI * (p - phase * .45));
     }
+    internal static double WavePrepared(double envelope, double sine, double cosine, double phaseSin, double phaseCos) =>
+        envelope * (sine * phaseCos - cosine * phaseSin);
     internal static string NormalizeMode(string? mode) => mode is "Liquid" or "Pulse" ? mode : "Classic";
 }

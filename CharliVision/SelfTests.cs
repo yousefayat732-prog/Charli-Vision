@@ -56,6 +56,33 @@ public static class SelfTests
 	{
 		List<string> report = new List<string> { "Charli Vision Chromatic Lyrics self-tests (no user music data): " + DateTimeOffset.Now.ToString("u") };
 		int failed = 0;
+        Check("Liquid text handles Arabic and emoji without splitting grapheme clusters", () =>
+        {
+            foreach (string text in new[] { "سلام", "A👩‍🎤B", "e\u0301lan" })
+            {
+                var canvas = new Canvas(); var motion = new LyricMotion(canvas);
+                motion.Configure(570, 1, false, .5);
+                var lines = new[] { new LyricLine(TimeSpan.Zero, text, new[] { new LyricWord(TimeSpan.Zero, TimeSpan.FromSeconds(2), text) }) };
+                motion.Show(lines, 0, 0, 0); motion.SetAnimationMode("Liquid"); motion.SetPlayback(TimeSpan.FromSeconds(.7), true);
+                var row = (TextBlock)canvas.Children[0]; var run = (Run)row.Inlines.FirstInline;
+                if (row.Text != text || run.TextEffects.Count != System.Globalization.StringInfo.ParseCombiningCharacters(text).Length) return false;
+                motion.SetPlayback(TimeSpan.FromSeconds(2), true);
+                if (run.TextEffects.Count != 0) return false;
+            }
+            return true;
+        });
+        Check("Liquid animation precomputed phase preserves the wave curve", () =>
+        {
+            foreach (int count in new[] { 1, 2, 5, 30 })
+            for (int i = 0; i < count; i++)
+            for (int sample = 0; sample <= 20; sample++)
+            {
+                double p = sample / 20.0, phase = count > 1 ? 2 * Math.PI * .45 * i / (count - 1) : 0;
+                double fast = WordMotionCurve.WavePrepared(Math.Sin(Math.PI * p), Math.Sin(2 * Math.PI * p), Math.Cos(2 * Math.PI * p), Math.Sin(phase), Math.Cos(phase));
+                if (Math.Abs(fast - WordMotionCurve.Wave(p, i, count)) > 1e-10) return false;
+            }
+            return true;
+        });
         Check("GENESIS cache identity changes with model revisions and installed models", () =>
         {
             string root = Path.Combine(Path.GetTempPath(), "vision-model-state-" + Guid.NewGuid().ToString("N"));

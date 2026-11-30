@@ -28,7 +28,7 @@ internal sealed class LyricMotion
 
 			private bool _enabled;
             private double _lastLift;
-			private List<(TranslateTransform Transform, TextEffectTarget[] Targets)>? _waveTargets;
+			private List<(TranslateTransform Transform, TextEffectTarget[] Targets, double PhaseSin, double PhaseCos)>? _waveTargets;
 			private bool _waveEnabled;
 			private bool _waveUnavailable;
 
@@ -52,7 +52,7 @@ internal sealed class LyricMotion
 				{
 					int[] starts = System.Globalization.StringInfo.ParseCombiningCharacters(Run.Text);
 					if (starts.Length == 0 || starts.Length > 80) { _waveUnavailable = true; return false; }
-					var parts = new List<(TranslateTransform, TextEffectTarget[])>();
+					var parts = new List<(TranslateTransform, TextEffectTarget[], double, double)>();
 					try
 					{
 						for (int i = 0; i < starts.Length; i++)
@@ -63,7 +63,8 @@ internal sealed class LyricMotion
 							var transform = new TranslateTransform();
 							var targets = TextEffectResolver.Resolve(from, to, new TextEffect());
 							foreach (var target in targets) target.TextEffect.Transform = transform;
-							parts.Add((transform, targets));
+							double phase = starts.Length > 1 ? 2 * Math.PI * .45 * i / (starts.Length - 1) : 0;
+							parts.Add((transform, targets, Math.Sin(phase), Math.Cos(phase)));
 						}
 						_waveTargets = parts;
 					}
@@ -73,10 +74,13 @@ internal sealed class LyricMotion
 						return false;
 					}
 				}
+				double p = double.IsFinite(progress) ? Math.Clamp(progress, 0, 1) : 0;
+				double envelope = Math.Sin(Math.PI * p), sine = Math.Sin(2 * Math.PI * p), cosine = Math.Cos(2 * Math.PI * p);
 				for (int i = 0; i < _waveTargets.Count; i++)
 				{
-					double next = -amplitude * WordMotionCurve.Wave(progress, i, _waveTargets.Count);
-					if (Math.Abs(_waveTargets[i].Transform.Y - next) >= .015) _waveTargets[i].Transform.Y = next;
+					var part = _waveTargets[i];
+					double next = -amplitude * WordMotionCurve.WavePrepared(envelope, sine, cosine, part.PhaseSin, part.PhaseCos);
+					if (Math.Abs(_waveTargets[i].Transform.Y - next) >= .04) _waveTargets[i].Transform.Y = next;
 				}
 				if (!_waveEnabled)
 				{
