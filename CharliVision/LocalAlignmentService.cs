@@ -165,6 +165,14 @@ public static class LocalAlignmentService
 		{
 			throw new InvalidDataException("Invalid alignment duration/coverage");
 		}
+        bool isCtc = rootElement.TryGetProperty("engine", out var engineType) && engineType.GetString() == "torchaudio-ctc-forced-alignment";
+        int matched = rootElement.GetProperty("matched_words").GetInt32();
+        int sourceWords = rootElement.GetProperty("source_word_count").GetInt32();
+        if (matched < 0 || sourceWords < 1 || matched > sourceWords)
+            throw new InvalidDataException("Invalid alignment word counts");
+        if (isCtc && (!double.IsFinite(num2) || Math.Abs(num - (double)matched / sourceWords) > 0.000051))
+            throw new InvalidDataException("Inconsistent CTC coverage");
+        long lastCtcEnd = 0;
 		List<Line> list = new List<Line>();
 		foreach (JsonElement item in rootElement.GetProperty("lines").EnumerateArray())
 		{
@@ -174,7 +182,7 @@ public static class LocalAlignmentService
 			}
 			string text = item.GetProperty("text").GetString() ?? "";
 			long int2 = item.GetProperty("start_ms").GetInt64();
-			if (text.Length > 400 || int2 < 0 || int2 > @int)
+			if (text.Length > 400 || int2 < 0 || int2 > @int || (isCtc && int2 < lastCtcEnd))
 			{
 				throw new InvalidDataException("Invalid line");
 			}
@@ -196,6 +204,10 @@ public static class LocalAlignmentService
 					int3 = current2.GetProperty("start_ms").GetInt64();
 					int4 = current2.GetProperty("end_ms").GetInt64();
 					num3 = current2.GetProperty("score").GetDouble();
+                    if (isCtc && (int3 < lastCtcEnd || int4 <= int3 || int4 > @int ||
+                        (list2.Count == 0 && int3 != int2) || num3 < 0.20))
+                        throw new InvalidDataException("Invalid CTC word span");
+                    if (isCtc) lastCtcEnd = int4;
 					if (text2.Length <= 120 && int3 >= int2 && int4 >= int3 && int4 <= @int + 100 && double.IsFinite(num3) && num3 >= 0.0 && num3 <= 1.0)
 					{
 						if (list2.Count <= 0)
@@ -214,15 +226,18 @@ public static class LocalAlignmentService
 			{
 				throw new InvalidDataException("Alignment does not match source words");
 			}
+            if (isCtc && list2.Count == 0) lastCtcEnd = int2;
 			list.Add(new Line(text, int2, list2));
 		}
 		if (list.Count == 0 || list.Zip(list.Skip(1), (Line a, Line b) => a.StartMs <= b.StartMs).Any((bool valid) => !valid))
 		{
 			throw new InvalidDataException("No ordered aligned lines");
 		}
+        if (isCtc && list.Sum(line => line.Words.Count) != matched)
+            throw new InvalidDataException("CTC word count does not match exported timings");
 		int[] uncertainLines = (from x in rootElement.GetProperty("uncertain_lines").EnumerateArray()
 			select x.GetInt32()).Take(500).ToArray();
-		return new Preview(audioPath, lyricsPath, rootElement.GetProperty("language").GetString() ?? "en", @int, num, rootElement.GetProperty("matched_words").GetInt32(), rootElement.GetProperty("source_word_count").GetInt32(), uncertainLines, list)
+		return new Preview(audioPath, lyricsPath, rootElement.GetProperty("language").GetString() ?? "en", @int, num, matched, sourceWords, uncertainLines, list)
 		{
 			TextSimilarity = num2,
             IsTranscription = rootElement.TryGetProperty("engine", out var engine) && engine.GetString() == "genesis-faster-whisper-transcription-v1",
@@ -233,14 +248,14 @@ public static class LocalAlignmentService
 
 	private static string CacheFileFor(string audio, string lyrics, string language)
 	{
-		string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CharliVision", "AlignmentResults");
+		string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Path.GetFileName(SettingsStore.DirectoryPath), "AlignmentResults");
 		if (new FileInfo(audio).Length > 262144000 || new FileInfo(lyrics).Length > 200000)
 		{
 			throw new InvalidDataException("Alignment input too large");
 		}
 		using FileStream source = File.OpenRead(audio);
 		using FileStream source2 = File.OpenRead(lyrics);
-		string s = "cv-alignment-ctc-v3|" + Convert.ToHexString(SHA256.HashData(source)) + "|" + Convert.ToHexString(SHA256.HashData(source2)) + "|" + language;
+		string s = "cv-alignment-ctc-v4|" + Convert.ToHexString(SHA256.HashData(source)) + "|" + Convert.ToHexString(SHA256.HashData(source2)) + "|" + language;
 		string text = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
 		return Path.Combine(path, text + ".json");
 	}

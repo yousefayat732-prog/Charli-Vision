@@ -2883,6 +2883,29 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 				return true;
 			}
 		});
+        Check("AutoSync: CTC rejects overlap, false coverage, missing confidence and count mismatch", () =>
+        {
+            const string valid = """
+            {"engine":"torchaudio-ctc-forced-alignment","language":"en","duration_ms":4000,
+            "coverage":1,"asr_text_consistency":0.9,"matched_words":2,"source_word_count":2,
+            "uncertain_lines":[],"lines":[{"text":"Hello world","start_ms":1000,"words":[
+            {"text":"Hello ","start_ms":1000,"end_ms":1600,"score":0.9},
+            {"text":"world","start_ms":1600,"end_ms":2400,"score":0.9}]}]}
+            """;
+            if (!LocalAlignmentService.Parse(valid,"test.wav","own.txt").HasWordTiming) return false;
+            foreach (string invalid in new[]{
+                valid.Replace("\"start_ms\":1600","\"start_ms\":1500"),
+                valid.Replace("\"coverage\":1","\"coverage\":0.5"),
+                valid.Replace("\"asr_text_consistency\":0.9,",""),
+                valid.Replace("\"matched_words\":2,\"source_word_count\":2","\"matched_words\":1,\"source_word_count\":1"),
+                valid.Replace("\"end_ms\":2400","\"end_ms\":1600"),
+                valid.Replace("\"score\":0.9","\"score\":0.1")})
+            {
+                try { LocalAlignmentService.Parse(invalid,"test.wav","own.txt"); return false; }
+                catch (InvalidDataException) {}
+            }
+            return true;
+        });
 		Check("AutoSync: actual settings page offers local opt-in workflow", () =>
 		{
 			MainWindow host = new MainWindow();
