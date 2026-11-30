@@ -111,5 +111,19 @@ class LocalAudioGuard(unittest.TestCase):
                         with open_local_audio(path):
                             self.fail("unexpected decoder invocation")
 
+class NativeVersionPolicy(unittest.TestCase):
+    def test_exact_native_versions(self):
+        from genesis_runtime_policy import verify_native_versions
+        verify_native_versions((3,54,1),"OpenSSL 3.5.9 29 Sep 2026")
+    def test_older_sqlite_rejected(self):
+        from genesis_runtime_policy import verify_native_versions
+        with self.assertRaisesRegex(RuntimeError,"SQLite"):
+            verify_native_versions((3,53,1),"OpenSSL 3.5.9 29 Sep 2026")
+    def test_different_tls_build_rejected(self):
+        from genesis_runtime_policy import verify_native_versions
+        for version in ("OpenSSL 3.5.8","OpenSSL 3.5.10-dev",""):
+            with self.assertRaisesRegex(RuntimeError,"TLS"):
+                verify_native_versions((3,54,1),version)
+
 if __name__=="__main__":
     unittest.main()

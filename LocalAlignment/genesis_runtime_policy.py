@@ -18,9 +18,21 @@ def expected_versions():
         raise ValueError("Incomplete trusted runtime lock")
     return versions
 
+def verify_native_versions(sqlite_version, openssl_version):
+    # CPython patch version alone does not identify its bundled native DLLs.
+    if sqlite_version != (3,54,1):
+        raise RuntimeError("GENESIS requires SQLite 3.54.1 from the approved Python build. Rebuild runtime in Settings.")
+    # CPython exposes OpenSSL 3's numeric patch as the fourth tuple member.
+    # The canonical loaded-library version string avoids that legacy encoding.
+    if openssl_version.split()[1:2] != ["3.5.9"]:
+        raise RuntimeError("GENESIS native TLS build differs from the reviewed build. Rebuild runtime in Settings.")
+
+
 def require_runtime():
     if sys.version_info[:3]!=(3,11,18) or sys.prefix==sys.base_prefix or not sys.flags.isolated:
         raise RuntimeError("GENESIS security update requires the approved Python 3.11.18 environment. Rebuild runtime in Settings.")
+    import sqlite3, ssl
+    verify_native_versions(sqlite3.sqlite_version_info,ssl.OPENSSL_VERSION)
     expected=expected_versions()
     actual={}
     for d in md.distributions():
