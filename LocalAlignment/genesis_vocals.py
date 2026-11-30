@@ -9,6 +9,7 @@ import time
 import urllib.request
 import urllib.parse
 import shutil
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 URL="https://download.pytorch.org/torchaudio/models/hdemucs_high_musdbhq_only.pt"
 EXPECTED_BYTES=334697255
@@ -71,14 +72,38 @@ def remove(cache):
     for p in paths(cache):
         if p.is_file() and not p.is_symlink():p.unlink()
     progress(100,"Optional vocal model removed")
+def decode_stereo_bounded(audio):
+    import av
+    import numpy as np
+    path=Path(audio).resolve(strict=True)
+    if path.suffix.lower() not in {".wav",".mp3",".flac",".m4a",".aac",".ogg"} or not 0<path.stat().st_size<=250*1024*1024:
+        raise ValueError("Invalid local audio")
+    frames=[];count=0
+    with av.open(str(path)) as container:
+        if not container.streams.audio or (container.duration and container.duration/av.time_base>480):
+            raise ValueError("Invalid audio duration")
+        resampler=av.audio.resampler.AudioResampler(format="s16p",layout="stereo",rate=44100)
+        def append(items):
+            nonlocal count
+            for item in items:
+                x=item.to_ndarray()
+                if x.ndim!=2 or x.shape[0]!=2:raise ValueError("Unexpected stereo format")
+                count+=x.shape[1]
+                if count>480*44100:raise ValueError("Audio exceeds maximum duration")
+                frames.append(x.copy())
+        for frame in container.decode(audio=0):append(resampler.resample(frame))
+        append(resampler.resample(None))
+    if count<22050:raise ValueError("Audio is too short")
+    mix=np.concatenate(frames,axis=1).astype(np.float32)/32768
+    return mix[0],mix[1]
 def isolate(audio,cache,threads):
     import torch
     import torchaudio
     import numpy as np
-    from faster_whisper.audio import decode_audio
+
     if not ready(cache):raise ValueError("Install the optional vocal model first")
     torch.set_num_threads(max(1,min(4,threads)))
-    left,right=decode_audio(str(audio),sampling_rate=44100,split_stereo=True)
+    left,right=decode_stereo_bounded(audio)
     if left.size!=right.size or not 0<left.size<=480*44100:raise ValueError("Invalid audio duration")
     mix=torch.from_numpy(np.stack([left,right]).astype(np.float32))
     model=torchaudio.models.hdemucs_high(sources=["drums","bass","other","vocals"])
@@ -108,6 +133,8 @@ if __name__=="__main__":
     p.add_argument("--audio");p.add_argument("--output");p.add_argument("--threads",type=int,default=4)
     a=p.parse_args()
     try:
+        from genesis_runtime_policy import require_runtime
+        require_runtime()
         if a.action=="install":install(a.cache)
         elif a.action=="remove":remove(a.cache)
         elif a.action=="status":print("RESULT\t"+json.dumps({"installed":ready(a.cache),"bytes":EXPECTED_BYTES}),flush=True)

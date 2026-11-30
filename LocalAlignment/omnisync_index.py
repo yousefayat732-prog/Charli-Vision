@@ -1,6 +1,10 @@
 """OMNISYNC: index only explicitly authorized local music folders. No network."""
 import argparse, hashlib, json, os, pathlib, stat
 from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from genesis_runtime_policy import require_runtime
+require_runtime()
 import av
 
 EXT={".mp3",".wav",".flac",".m4a",".aac",".ogg",".opus",".wma"}

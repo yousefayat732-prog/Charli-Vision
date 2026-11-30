@@ -79,6 +79,10 @@ internal static class GenesisTranscription
                 string workerHash=Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(worker,cancellation)));
                 string vocalWorker=Path.Combine(AppContext.BaseDirectory,"LocalAlignment","genesis_vocals.py");
                 string vocalHash=File.Exists(vocalWorker)?Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(vocalWorker,cancellation))):"missing";
+                string manifest=Path.Combine(AppContext.BaseDirectory,"LocalAlignment","asr-model-manifest.json");
+                string guard=Path.Combine(AppContext.BaseDirectory,"LocalAlignment","genesis_model_security.py");
+                workerHash+="|"+Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(manifest,cancellation)))+"|"+Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(guard,cancellation)));
+                foreach(string file in new[]{"requirements-lock.txt","genesis_runtime_policy.py"}) workerHash+="|"+Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory,"LocalAlignment",file),cancellation)));
                 string? modelState=options.UseCache && !options.Live ? ModelStateFingerprint(env.Cache) : null;
                 bool cacheable=options.UseCache && !options.Live && modelState!=null;
                 string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash+"|"+language+"|"+workerHash+"|"+vocalHash+"|"+modelState+"|"+options.Model+"|"+options.Profile+"|"+options.Device+"|"+options.Threads+"|"+options.Live+"|"+options.Separation)));

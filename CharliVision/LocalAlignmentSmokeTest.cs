@@ -38,7 +38,7 @@ public static class LocalAlignmentSmokeTest
 			{
 				LocalAlignmentService.Preview result2 = Task.Run(() => LocalAlignmentService.AlignAsync(audio, text, "en", null, timeout.Token)).GetAwaiter().GetResult();
 				IReadOnlyList<LyricLine> readOnlyList = WordLyricsParser.ParseLyricsfile(result2.ToLyricsfile());
-				list.Add("WORKER=WhisperX CPU");
+				list.Add("WORKER=Local CTC CPU");
 				list.Add($"WORDS={result2.MatchedWords}/{result2.SourceWords}");
 				list.Add($"LINES={result2.Lines.Count}");
 				list.Add($"COVERAGE={result2.Coverage}");

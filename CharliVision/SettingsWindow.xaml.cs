@@ -738,7 +738,7 @@ public partial class SettingsWindow : Window, IComponentConnector
             Button("Modell laden / aktualisieren",()=>BackgroundTask.Observe(RunGenesisModelAction("download",modelInfo))),
             Button("Modell entfernen",()=>BackgroundTask.Observe(RunGenesisModelAction("remove",modelInfo))));
 		bool flag = LocalAlignmentService.TryGetConfig(out LocalAlignmentService.EnvironmentConfig? _);
-		stackPanel.Children.Add(Text(flag ? "WhisperX bereit · WAV / MP3 / FLAC / M4A · CPU-Ausführung" : "Optionale Engine fehlt – normale Lyrics und Spotify funktionieren weiterhin.", 12, muted: true));
+		stackPanel.Children.Add(Text(flag ? "Lokale CTC-Engine konfiguriert · WAV / MP3 / FLAC / M4A · CPU-Ausführung" : "Optionale Engine fehlt – normale Lyrics und Spotify funktionieren weiterhin.", 12, muted: true));
 		WrapPanel wrapPanel = new WrapPanel
 		{
 			Margin = new Thickness(0.0, 9.0, 0.0, 7.0)

@@ -1,2 +1,7 @@
-whisperx==3.8.6
-imageio-ffmpeg==0.6.0
+faster-whisper==1.2.1
+ctranslate2==4.9.0
+av==18.1.1
+numpy==2.4.6
+huggingface-hub==0.36.2
+torch @ https://download-r2.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp311-cp311-win_amd64.whl#sha256=773a685c0210c9c29e0ff4b6bc7f5ff98d3f7fa5853d62770c83babd75adf8c4
+torchaudio @ https://download-r2.pytorch.org/whl/cpu/torchaudio-2.11.0%2Bcpu-cp311-cp311-win_amd64.whl#sha256=abbff04127caf6e16e3a7c3e1ca2739b68899e14926d7cbec4bd8b40f72375d5

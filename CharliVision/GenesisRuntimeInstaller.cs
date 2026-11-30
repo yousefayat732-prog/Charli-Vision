@@ -100,24 +100,21 @@ internal static class GenesisRuntimeInstaller
         }
         File.Delete(wheel);
         progress?.Report("15%: Install isolated Python");
-        await Execute(uv,new[]{"python","install","3.11.11","--no-config"},root,progress,token);
+        await Execute(uv,new[]{"python","install","3.11.18","--no-config"},root,progress,token);
         string venv=Path.Combine(root,"venv");
-        await Execute(uv,new[]{"venv","--python","3.11.11","--managed-python","--no-project",venv},root,progress,token);
+        await Execute(uv,new[]{"venv","--python","3.11.18","--managed-python","--no-project",venv},root,progress,token);
         string python=Path.Combine(venv,"Scripts","python.exe");
         progress?.Report("30%: Install pinned CPU dependencies");
         string lockText=await File.ReadAllTextAsync(Path.Combine(source,"requirements-lock.txt"),token);
-        var cpuWheels=new Dictionary<string,string>{
-            ["torch==2.8.0"]="torch @ https://download-r2.pytorch.org/whl/cpu/torch-2.8.0%2Bcpu-cp311-cp311-win_amd64.whl#sha256=7631ef49fbd38d382909525b83696dc12a55d68492ade4ace3883c62b9fc140f",
-            ["torchaudio==2.8.0"]="torchaudio @ https://download-r2.pytorch.org/whl/cpu/torchaudio-2.8.0%2Bcpu-cp311-cp311-win_amd64.whl#sha256=db37df7eee906f8fe0a639fdc673f3541cb2e173169b16d4133447eb922d1938",
-            ["torchvision==0.23.0"]="torchvision @ https://download-r2.pytorch.org/whl/cpu/torchvision-0.23.0%2Bcpu-cp311-cp311-win_amd64.whl#sha256=51603eb071d0681abc4db98b10ff394ace31f425852e8de249b91c09c60eb19a"};
         string installLock=Path.Combine(root,"runtime-lock.txt");
-        await File.WriteAllLinesAsync(installLock,lockText.Split('\n').Select(l=>cpuWheels.TryGetValue(l.Trim(),out var direct)?direct:l.Trim()),token);
-        await Execute(uv,new[]{"pip","sync","--python",python,"--only-binary",":all:","--default-index","https://pypi.org/simple",installLock},root,progress,token);
+        await File.WriteAllTextAsync(installLock,lockText,token);
+        await Execute(uv,new[]{"pip","sync","--python",python,"--require-hashes","--only-binary",":all:","--default-index","https://pypi.org/simple",installLock},root,progress,token);
         progress?.Report("65%: Check engine imports");
-        await Execute(python,new[]{"-I","-B","-c","import faster_whisper,ctranslate2,whisperx,torch,torchaudio,imageio_ffmpeg; print('IMPORTS_OK')"},root,progress,token);
+        await Execute(python,new[]{"-I","-B","-c","import faster_whisper,ctranslate2,torch,torchaudio; assert hasattr(torchaudio.functional,'forced_align') and hasattr(torchaudio.models,'hdemucs_high'); print('IMPORTS_OK')"},root,progress,token);
         string workers=Path.Combine(root,"workers");Directory.CreateDirectory(workers);
-        foreach(string name in new[]{"align_audio.py","genesis_models.py","genesis_transcribe.py","genesis_vocals.py","genesis_cuda_setup.py"})
+        foreach(string name in new[]{"align_audio.py","genesis_models.py","genesis_transcribe.py","genesis_vocals.py","genesis_cuda_setup.py","genesis_model_security.py","asr-model-manifest.json","genesis_alignment_model.py","genesis_ctc.py","alignment-model-manifest.json","genesis_runtime_policy.py","requirements-lock.txt"})
             File.Copy(Path.Combine(source,name),Path.Combine(workers,name));
+        await Execute(python,new[]{"-I","-B",Path.Combine(workers,"genesis_runtime_policy.py")},root,progress,token);
         string cache=Path.Combine(root,"models");
         foreach(string model in new[]{"tiny","tiny.en"})
             await Execute(python,new[]{"-I","-B","-u",Path.Combine(workers,"genesis_models.py"),"--cache",cache,"--action","download","--model",model},root,progress,token);

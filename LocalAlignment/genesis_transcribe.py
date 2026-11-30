@@ -11,6 +11,7 @@ import time
 os.environ["HF_HUB_OFFLINE"]="1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"]="1"
 os.environ["OMP_NUM_THREADS"]="4"
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 def progress(percent,message):
     print(f"PROGRESS\t{percent}\t{message}",flush=True)
@@ -37,7 +38,7 @@ def decode_bounded(audio):
     return np.concatenate(parts).astype(np.float32)/32768
 
 def model_for(args):
-    from faster_whisper.utils import download_model
+    from genesis_model_security import snapshot
     root=str(Path(args.cache)/"asr-models")
     en=args.language=="en"
     choices={
@@ -49,7 +50,7 @@ def model_for(args):
         candidates=[args.model]
     else:candidates=choices[args.profile]
     for name in candidates:
-        try:return name,download_model(name,cache_dir=root,local_files_only=True,use_auth_token=False)
+        try:return name,str(snapshot(name,root))
         except Exception:continue
     raise ValueError("No suitable offline model installed. Use Model Manager.")
 
@@ -127,6 +128,8 @@ def select_sparse_vad_retry(raw,other,duration):
         other["mean_confidence"]>=max(.80,raw["mean_confidence"]+.03))
 
 def run(args):
+    from genesis_runtime_policy import require_runtime
+    require_runtime()
     audio=Path(args.audio).resolve(strict=True)
     output=Path(args.output).resolve()
     if audio.suffix.lower() not in {".wav",".mp3",".flac",".m4a",".aac",".ogg"}:raise ValueError("Unsupported local audio format")

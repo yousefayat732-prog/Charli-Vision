@@ -1,0 +1,32 @@
+{
+  "de": {
+    "file": "wav2vec2_voxpopuli_base_10k_asr_de.pt",
+    "sha256": "5fcd937817d4cc358aa9730ccaa92cdae37af4b62959b67ba77ef1f5da7938cf",
+    "size": 377677593,
+    "url": "https://download.pytorch.org/torchaudio/models/wav2vec2_voxpopuli_base_10k_asr_de.pt"
+  },
+  "en": {
+    "file": "wav2vec2_fairseq_base_ls960_asr_ls960.pth",
+    "sha256": "488fd4f16de84438ffc945334278c1b9fb9b7159a806c1080b16111a958c945d",
+    "size": 377664473,
+    "url": "https://download.pytorch.org/torchaudio/models/wav2vec2_fairseq_base_ls960_asr_ls960.pth"
+  },
+  "es": {
+    "file": "wav2vec2_voxpopuli_base_10k_asr_es.pt",
+    "sha256": "272a92b156b78e697e6c7cf7c64f274250a36d0047440e27a895a377d3af818f",
+    "size": 377686809,
+    "url": "https://download.pytorch.org/torchaudio/models/wav2vec2_voxpopuli_base_10k_asr_es.pt"
+  },
+  "fr": {
+    "file": "wav2vec2_voxpopuli_base_10k_asr_fr.pt",
+    "sha256": "30eeb5e5000e011838a39328c21eadf5ddaedbef0ea3f7cf5a790fd8695b92b5",
+    "size": 377708313,
+    "url": "https://download.pytorch.org/torchaudio/models/wav2vec2_voxpopuli_base_10k_asr_fr.pt"
+  },
+  "it": {
+    "file": "wav2vec2_voxpopuli_base_10k_asr_it.pt",
+    "sha256": "620bad579ee46ba1f67df2e7c858c111d14a09b349a62b1c672f0275a68484eb",
+    "size": 377689881,
+    "url": "https://download.pytorch.org/torchaudio/models/wav2vec2_voxpopuli_base_10k_asr_it.pt"
+  }
+}

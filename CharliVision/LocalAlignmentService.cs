@@ -299,9 +299,9 @@ public static class LocalAlignmentService
 				StandardOutputEncoding = Encoding.UTF8,
 				StandardErrorEncoding = Encoding.UTF8
 			};
-			string[] array = new string[12]
+			string[] array = new string[14]
 			{
-				"-u", env.Worker, "--audio", audioPath, "--lyrics", lyricsPath, "--language", language, "--output", output,
+				"-I", "-B", "-u", Path.Combine(AppContext.BaseDirectory, "LocalAlignment", "align_audio.py"), "--audio", audioPath, "--lyrics", lyricsPath, "--language", language, "--output", output,
 				"--cache", env.Cache
 			};
 			foreach (string item in array)

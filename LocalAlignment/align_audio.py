@@ -2,19 +2,20 @@
 """CHARLI VISION optional offline audio/lyrics forced alignment.
 
 Requires explicit local audio+lyrics files. No Spotify stream access; no audio upload.
-Writes only actual word timestamps returned by WhisperX forced alignment.
+Writes only actual word timestamps returned by verified local CTC forced alignment.
 """
 from __future__ import annotations
 import argparse
 import json
 import os
 import re
-import shutil
+
 import sys
 import time
 import unicodedata
 from difflib import SequenceMatcher
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 SUPPORTED_AUDIO = {".wav", ".mp3", ".flac", ".m4a"}
 SUPPORTED_TEXT = {".txt", ".lrc"}
@@ -54,8 +55,9 @@ def verify_own_lyrics(samples, lines: list[str], language: str, cache: Path) -> 
     from faster_whisper import WhisperModel
     progress("Prüfe Audio und eigenen Liedtext unabhängig", 19)
     model_id = "tiny.en" if language == "en" else "tiny"
-    asr = WhisperModel(model_id, device="cpu", compute_type="int8",
-                       download_root=str(cache / "asr-models"),
+    from genesis_model_security import snapshot
+    asr = WhisperModel(str(snapshot(model_id,cache / "asr-models")), device="cpu", compute_type="int8", local_files_only=True,
+
                        cpu_threads=min(4, max(1, os.cpu_count() or 4)),
                        num_workers=1)
     transcript, _ = asr.transcribe(
@@ -78,17 +80,6 @@ def verify_own_lyrics(samples, lines: list[str], language: str, cache: Path) -> 
                          "Bitte dieselbe Songversion und Sprache auswählen.")
     return round(similarity, 4)
 
-def setup_ffmpeg(cache: Path) -> None:
-    # imageio-ffmpeg supplies a compatible local FFmpeg executable.
-    import imageio_ffmpeg
-    tool = Path(imageio_ffmpeg.get_ffmpeg_exe())
-    bin_dir = cache / "bin"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    ffmpeg = bin_dir / "ffmpeg.exe"
-    if not ffmpeg.exists() or ffmpeg.stat().st_size != tool.stat().st_size:
-        shutil.copyfile(tool, ffmpeg)
-    os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
-
 def validate_paths(audio: Path, lyrics: Path, output: Path, cache: Path) -> None:
     if audio.suffix.lower() not in SUPPORTED_AUDIO or not audio.is_file():
         raise ValueError("Audio must be an existing WAV, MP3, FLAC or M4A file")
@@ -102,6 +93,8 @@ def validate_paths(audio: Path, lyrics: Path, output: Path, cache: Path) -> None
     output.parent.mkdir(parents=True, exist_ok=True)
 
 def run(args: argparse.Namespace) -> int:
+    from genesis_runtime_policy import require_runtime
+    require_runtime()
     audio_path = Path(args.audio).resolve(strict=True)
     text_path = Path(args.lyrics).resolve(strict=True)
     out_path = Path(args.output).resolve()
@@ -116,27 +109,23 @@ def run(args: argparse.Namespace) -> int:
     os.environ["TORCH_HOME"] = str(cache_path / "torch")
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
-    setup_ffmpeg(cache_path)
     import torch
-    import whisperx
+    from genesis_transcribe import decode_bounded
+    from genesis_alignment_model import load_model
+    from genesis_ctc import align_words
     torch.set_num_threads(min(4, max(1, os.cpu_count() or 4)))
     torch.set_num_interop_threads(1)
     progress("Dekodiere lokale Audiodatei", 10)
-    samples = whisperx.load_audio(str(audio_path))
+    samples = decode_bounded(audio_path)
     duration = len(samples) / 16000
     if not 0.5 < duration <= MAX_DURATION_SEC:
         raise ValueError("Audio must be 0.5 to 480 seconds; duration=" + str(round(duration, 1)))
     consistency = verify_own_lyrics(samples, text_lines, args.language, cache_path)
     progress("Lade sprachspezifisches Forced-Alignment-Modell", 40)
-    model, metadata = whisperx.load_align_model(
-        language_code=args.language, device="cpu",
-        model_dir=str(cache_path / "align-models"))
+    model, labels = load_model(cache_path,args.language)
     progress("Richte Text an den Audiosignalen aus", 60)
-    transcript = [{"start": 0.0, "end": duration, "text": " ".join(text_lines)}]
-    result = whisperx.align(transcript, model, metadata, samples, "cpu",
-                            return_char_alignments=False, print_progress=False)
     aligned = [
-        w for w in result.get("word_segments", [])
+        w for w in align_words(samples,text_lines,model,labels)
         if isinstance(w.get("start"), (int, float))
            and isinstance(w.get("end"), (int, float))
            and w.get("end") >= w.get("start")
@@ -193,7 +182,7 @@ def run(args: argparse.Namespace) -> int:
         raise ValueError("No reliable alignment found; check language, text and audio")
     coverage = round(good / max(1, total), 4)
     payload = {
-        "engine": "whisperx-forced-alignment",
+        "engine": "torchaudio-ctc-forced-alignment",
         "device": "cpu",
         "language": args.language,
         "duration_ms": int(round(duration * 1000)),
