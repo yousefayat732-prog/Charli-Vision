@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Velopack;
+using Velopack.Locators;
 
 namespace CharliVision;
 
@@ -63,7 +64,7 @@ public sealed class VisionUpdateService
         string installed = current.TrimStart('v','V').Split('+')[0];
         string target = candidate.TrimStart('v','V').Split('+')[0];
         // The stable signed feed must never install an unsigned preview.
-        if (!Version.TryParse(target,out var next)) return false;
+        if (!Version.TryParse(target,out var next) || next.Build < 0 || next.Revision != -1 || target != next.ToString(3)) return false;
         int suffix = installed.IndexOf('-');
         string core = suffix >= 0 ? installed.Substring(0,suffix) : installed;
         if (!Version.TryParse(core,out var previous)) return false;
@@ -160,7 +161,9 @@ public sealed class VisionUpdateService
 			AvailableVersion = "—";
 			ReleaseNotes = "";
 			Status = "Signierten Velopack-Updatekanal prüfen …";
-			UpdateManager manager = new UpdateManager(new SignedVisionSource());
+			// Require the exact signed full archive even when Velopack can reuse a cached package.
+			// Delta reconstruction is not guaranteed to reproduce the signed archive bytes.
+			UpdateManager manager = new UpdateManager(new SignedVisionSource(), new UpdateOptions { AllowVersionDowngrade = false, MaximumDeltasBeforeFallback = -1 }, VelopackLocator.Current);
 			if (!manager.IsInstalled || manager.AppId != "CharliVision.Desktop")
 			{
 				Status = "Einmalige Velopack-Migration erforderlich.";
@@ -219,10 +222,14 @@ public sealed class VisionUpdateService
 						progress?.Report((Math.Clamp(p, 0, 100), 100L));
 					}, token);
 					token.ThrowIfCancellationRequested();
+					if (!SignedVisionSource.ValidAsset(update.TargetFullRelease)) throw new InvalidDataException("Ungültiges Updatepaket.");
+					string packagePath = Path.Combine(VelopackLocator.Current.PackagesDir ?? throw new InvalidDataException("Paketverzeichnis fehlt."), update.TargetFullRelease.FileName);
+					await SignedVisionSource.VerifyPackageFileAsync(update.TargetFullRelease, packagePath, token);
 					Status = "Updatepaket geprüft — Neustart wird vorbereitet";
 					Status = "App data backup is being created and verified...";
                     await Task.Run(() => VisionDataBackup.Create(SettingsStore.DirectoryPath, token), token);
                     token.ThrowIfCancellationRequested();
+                    await SignedVisionSource.VerifyPackageFileAsync(update.TargetFullRelease, packagePath, token);
                     manager.WaitExitThenApplyUpdates(update.TargetFullRelease);
 					return true;
 				}

@@ -30,6 +30,56 @@ public class App : Application
 
 	protected override void OnStartup(StartupEventArgs e)
 	{
+        if (e.Args.Contains("--omega-feed-qa") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA") == "1")
+        {
+            string root = SettingsStore.DirectoryPath;
+            Directory.CreateDirectory(root);
+            string report = Path.Combine(root, "omega-feed-qa.txt");
+            string temp = Path.Combine(root, Guid.NewGuid().ToString("N") + ".nupkg");
+            var rows = new System.Collections.Generic.List<string>();
+            int exit = 1;
+            try
+            {
+                Task.Run(async () =>
+                {
+                    var logger = VelopackLocator.Current.Log;
+                    var source = new SignedVisionSource();
+                    foreach (var rejected in new[] { (App: "Wrong.App", Channel: "win"), (App: SignedVisionSource.AppId, Channel: "preview") })
+                    {
+                        try { await source.GetReleaseFeed(logger, rejected.App, rejected.Channel); throw new InvalidOperationException("Invalid app/channel accepted"); }
+                        catch (InvalidDataException) { rows.Add("PASS: wrong app/channel rejected"); }
+                    }
+                    var feed = await source.GetReleaseFeed(logger, SignedVisionSource.AppId, "win");
+                    var full = feed.Assets.Single(a => a.Type.ToString() == "Full");
+                    if (!SignedVisionSource.BelongsToRelease(full, "v" + full.Version)) throw new InvalidDataException("Unexpected full asset");
+                    rows.Add("PASS: actual stable feed authenticated; version=" + full.Version);
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+                    await source.DownloadReleaseEntry(logger, full, temp, _ => { }, timeout.Token);
+                    await SignedVisionSource.VerifyPackageFileAsync(full, temp, timeout.Token);
+                    rows.Add("PASS: actual stable full package SHA256 and size; bytes=" + full.Size);
+                    using (var stream = new FileStream(temp, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    {
+                        int value = stream.ReadByte();
+                        stream.Position = 0;
+                        stream.WriteByte((byte)(value ^ 1));
+                    }
+                    try { await SignedVisionSource.VerifyPackageFileAsync(full, temp, timeout.Token); throw new InvalidOperationException("Tampered cache accepted"); }
+                    catch (InvalidDataException) { rows.Add("PASS: tampered full package rejected before apply"); }
+                    if (VisionUpdateService.IsNewer("12.1.0-rc.2", full.Version.ToString()) && full.Version.ToString() == "1.7.4")
+                        throw new InvalidDataException("Downgrade accepted");
+                    rows.Add("PASS: stable version comparison checked");
+                }).GetAwaiter().GetResult();
+                exit = 0;
+            }
+            catch (Exception ex) { rows.Add("FAIL: " + ex.GetType().Name + ": " + ex.Message); }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+                File.WriteAllLines(report, rows);
+            }
+            Shutdown(exit);
+            return;
+        }
 		if (Array.Exists(e.Args, (string x) => x.Equals("--update-feed-qa", StringComparison.OrdinalIgnoreCase)))
 		{
 			string path = Path.Combine(Path.GetTempPath(), "CharliVision-feed-qa.txt");

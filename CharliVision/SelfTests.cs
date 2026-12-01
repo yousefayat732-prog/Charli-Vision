@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -2532,6 +2533,35 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			VelopackAsset a = VelopackAssetFeed.FromJson("{\"Assets\":[{\"PackageId\":\"CharliVision.Desktop\",\"Version\":\"1.7.3\",\"Type\":\"Full\",\"FileName\":\"CharliVision.Desktop-1.7.3-full.nupkg\",\"SHA1\":\"" + new string('A', 40) + "\",\"SHA256\":\"" + new string('B', 64) + "\",\"Size\":123}]}").Assets[0];
 			return SignedVisionSource.BelongsToRelease(a, "v1.7.3") && !SignedVisionSource.BelongsToRelease(a, "v1.7.2");
 		});
+        Check("Updater: final cached package must match signed SHA256 and size", () =>
+        {
+            string path=Path.Combine(Path.GetTempPath(),"cv-package-qa-"+Guid.NewGuid().ToString("N"));
+            byte[] data=Encoding.UTF8.GetBytes("synthetic signed package test");
+            var asset=VelopackAssetFeed.FromJson("{\"Assets\":[{\"PackageId\":\"CharliVision.Desktop\",\"Version\":\"12.5.0\",\"Type\":\"Full\",\"FileName\":\"CharliVision.Desktop-12.5.0-full.nupkg\",\"SHA1\":\""+new string('A',40)+"\",\"SHA256\":\""+Convert.ToHexString(SHA256.HashData(data))+"\",\"Size\":"+data.Length+"}]}").Assets[0];
+            try
+            {
+                File.WriteAllBytes(path,data);
+                SignedVisionSource.VerifyPackageFileAsync(asset,path,CancellationToken.None).GetAwaiter().GetResult();
+                data[0]^=1;File.WriteAllBytes(path,data);
+                try{SignedVisionSource.VerifyPackageFileAsync(asset,path,CancellationToken.None).GetAwaiter().GetResult();return false;}
+                catch(InvalidDataException){}
+                data[0]^=1;File.WriteAllBytes(path,data[..^1]);
+                try{SignedVisionSource.VerifyPackageFileAsync(asset,path,CancellationToken.None).GetAwaiter().GetResult();return false;}
+                catch(InvalidDataException){}
+                File.WriteAllBytes(path,data);
+                using var cancelled=new CancellationTokenSource();cancelled.Cancel();
+                try{SignedVisionSource.VerifyPackageFileAsync(asset,path,cancelled.Token).GetAwaiter().GetResult();return false;}
+                catch(OperationCanceledException){}
+                return true;
+            }
+            finally{File.Delete(path);}
+        });
+        Check("Updater: strict stable version rejects malformed targets", () =>
+            !VisionUpdateService.IsNewer("12.1.0-rc.2","12.5") &&
+            !VisionUpdateService.IsNewer("12.1.0-rc.2","12.5.0.1") &&
+            !VisionUpdateService.IsNewer("12.1.0-rc.2","012.5.0") &&
+            !VisionUpdateService.IsNewer("12.1.0-rc.2","12.5.0-rc.1") &&
+            VisionUpdateService.IsNewer("12.1.0-rc.2","12.5.0"));
 		Check("Updater: strict version checks and no automatic installation", () => VisionUpdateService.IsNewer("1.0.0", "1.0.1") && !VisionUpdateService.IsNewer("1.0.1", "1.0.0") && !VisionUpdateService.IsNewer("1.0.0", "invalid") && !VisionUpdateService.Shared.CanInstall);
 		Check("Global hotkeys: safe configurable defaults", () => HotkeyManager.Defaults[VisionAction.PlayPause] == "Ctrl+Alt+P" && HotkeyManager.Defaults.ContainsKey(VisionAction.PositionMode) && HotkeyManager.Defaults.ContainsKey(VisionAction.CycleProfile) && !new AppSettings().GlobalHotkeysEnabled);
 		Check("Keybind manager: safe defaults, conflicts and reserved keys", () =>

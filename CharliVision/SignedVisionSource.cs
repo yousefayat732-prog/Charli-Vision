@@ -217,6 +217,17 @@ internal sealed class SignedVisionSource : IUpdateSource
 		throw new InvalidDataException("Release-Daten vorübergehend nicht verfügbar oder inkonsistent. Bitte erneut prüfen.", last);
 	}
 
+	internal static async Task VerifyPackageFileAsync(VelopackAsset entry, string localFile, CancellationToken token)
+	{
+		token.ThrowIfCancellationRequested();
+		if (!ValidAsset(entry) || (File.GetAttributes(localFile) & FileAttributes.ReparsePoint) != 0)
+			throw new InvalidDataException("Ungültiges Updatepaket.");
+		using FileStream stream = new FileStream(localFile, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.SequentialScan | FileOptions.Asynchronous);
+		if (stream.Length != entry.Size || !Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)).Equals(entry.SHA256, StringComparison.OrdinalIgnoreCase))
+			throw new InvalidDataException("Paket-Prüfsumme ungültig.");
+		token.ThrowIfCancellationRequested();
+	}
+
 	public async Task DownloadReleaseEntry(IVelopackLogger logger, VelopackAsset entry, string localFile, Action<int> progress, CancellationToken cancelToken = default(CancellationToken))
 	{
 		if (!_trusted.Any((VelopackAsset a) => Matches(a, entry)))
@@ -226,16 +237,7 @@ internal sealed class SignedVisionSource : IUpdateSource
 		try
 		{
 			await (_inner ?? throw new InvalidDataException("Keine authentifizierte Updatequelle.")).DownloadReleaseEntry(logger, entry, localFile, progress, cancelToken);
-			using FileStream stream = File.OpenRead(localFile);
-			bool flag = stream.Length != entry.Size;
-			if (!flag)
-			{
-				flag = !Convert.ToHexString(await SHA256.HashDataAsync(stream, cancelToken)).Equals(entry.SHA256, StringComparison.OrdinalIgnoreCase);
-			}
-			if (flag)
-			{
-				throw new InvalidDataException("Paket-Prüfsumme ungültig.");
-			}
+			await VerifyPackageFileAsync(entry, localFile, cancelToken);
 		}
 		catch
 		{
