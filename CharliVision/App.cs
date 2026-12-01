@@ -217,6 +217,54 @@ public class App : Application
             catch(Exception ex){File.AppendAllText(report,Environment.NewLine+"FAIL: "+ex.Message);Shutdown(1);}
             return;
         }
+        if (e.Args.Contains("--omega-worker-cancel-qa") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
+        {
+            string root=SettingsStore.DirectoryPath;
+            Directory.CreateDirectory(root);
+            string report=Path.Combine(root,"omega-worker-cancel-qa.txt");
+            try
+            {
+                string audio=Environment.GetEnvironmentVariable("CHARLI_GENESIS_TEST_AUDIO") ?? throw new InvalidOperationException("Missing authorized test audio.");
+                using var deadline=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                using var cancel=CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+                bool ready=false, cancelled=false;
+                var options=new GenesisOptions(Model:"tiny",Device:"cpu",GamingProtection:false,UseCache:false,Live:true,Separation:"off");
+                var progress=new GenesisRuntimeInstaller.SynchronousProgress(s=>{
+                    if(s=="LIVE_READY"){ready=true;cancel.Cancel();}
+                });
+                try{Task.Run(()=>GenesisTranscription.RunAsync(audio,"en",progress,cancel.Token,options)).GetAwaiter().GetResult();}
+                catch(OperationCanceledException) when(ready && !deadline.IsCancellationRequested){cancelled=true;}
+                var draft=Task.Run(()=>GenesisTranscription.RunAsync(audio,"en",null,deadline.Token,options with {Live=false})).GetAwaiter().GetResult();
+                bool pass=ready && cancelled && draft.IsTranscription && draft.MatchedWords>=2;
+                File.WriteAllText(report,$"PASS={pass}; LIVE_WORKER_READY={ready}; ACTUAL_CANCEL={cancelled}; NEXT_JOB_WORDS={draft.MatchedWords}");
+                Shutdown(pass?0:1);
+            }
+            catch(Exception ex){File.WriteAllText(report,"FAIL: "+ex.Message);Shutdown(1);}
+            return;
+        }
+        if (e.Args.Contains("--omega-cpu-fallback-qa") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
+        {
+            string root=SettingsStore.DirectoryPath;
+            Directory.CreateDirectory(root);
+            string report=Path.Combine(root,"omega-cpu-fallback-qa.txt");
+            try
+            {
+                if(Environment.GetEnvironmentVariable("CUDA_VISIBLE_DEVICES")!="-1")
+                    throw new InvalidOperationException("QA requires process-local CUDA masking.");
+                string audio=Environment.GetEnvironmentVariable("CHARLI_GENESIS_TEST_AUDIO") ?? throw new InvalidOperationException("Missing authorized test audio.");
+                using var deadline=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                var messages=new System.Collections.Concurrent.ConcurrentQueue<string>();
+                var options=new GenesisOptions(Model:"tiny",Device:"cuda",GamingProtection:false,UseCache:false,Separation:"off");
+                var progress=new GenesisRuntimeInstaller.SynchronousProgress(s=>messages.Enqueue(s));
+                var draft=Task.Run(()=>GenesisTranscription.RunAsync(audio,"en",progress,deadline.Token,options)).GetAwaiter().GetResult();
+                bool fallback=messages.Any(s=>s.Contains("CPU-Fallback",StringComparison.Ordinal));
+                bool pass=fallback && draft.IsTranscription && draft.HasWordTiming && draft.MatchedWords>=2;
+                File.WriteAllText(report,$"PASS={pass}; FALLBACK_OBSERVED={fallback}; WORDS={draft.MatchedWords}; CUDA_MASK_PROCESS_ONLY=true; CACHE_DISABLED=true");
+                Shutdown(pass?0:1);
+            }
+            catch(Exception ex){File.WriteAllText(report,"FAIL: "+ex.Message);Shutdown(1);}
+            return;
+        }
         if (e.Args.Contains("--genesis-smoke-test") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
         {
             try

@@ -79,6 +79,46 @@ public static class SelfTests
             return host.OmniStatus.Contains("Gaming-Schutz", StringComparison.Ordinal) &&
                    (int)(type.GetField("_omniAttempts", flags)?.GetValue(host) ?? -1) == 0;
         });
+        Check("GENESIS gaming protection rechecks queued jobs before starting work", () => Task.Run(async () =>
+        {
+            int fullscreen=0, calls=0;
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var held=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var entered=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var first=GenesisJobs.RunWithProbe(new GenesisOptions(GamingProtection:false),async ct=>{
+                entered.TrySetResult(true);
+                return await held.Task.WaitAsync(ct);
+            },timeout.Token,()=>false);
+            await entered.Task.WaitAsync(timeout.Token);
+            var second=GenesisJobs.RunWithProbe(new GenesisOptions(),ct=>{
+                Interlocked.Increment(ref calls);return Task.FromResult(true);
+            },timeout.Token,()=>Volatile.Read(ref fullscreen)==1);
+            Volatile.Write(ref fullscreen,1);
+            held.TrySetResult(true);
+            await first;
+            try{await second;return false;}
+            catch(InvalidOperationException ex) when(ex.Message.Contains("Gaming-Schutz",StringComparison.Ordinal)){}
+            Volatile.Write(ref fullscreen,0);
+            bool next=await GenesisJobs.RunWithProbe(new GenesisOptions(),ct=>Task.FromResult(true),timeout.Token,()=>false);
+            return calls==0 && next;
+        }).GetAwaiter().GetResult());
+        Check("GENESIS gaming protection cancels active work and releases gate", () => Task.Run(async () =>
+        {
+            int fullscreen=0;
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            var entered=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var active=GenesisJobs.RunWithProbe(new GenesisOptions(),async ct=>{
+                entered.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite,ct);
+                return true;
+            },timeout.Token,()=>Volatile.Read(ref fullscreen)==1);
+            await entered.Task.WaitAsync(timeout.Token);
+            Volatile.Write(ref fullscreen,1);
+            try{await active;return false;}
+            catch(OperationCanceledException) when(!timeout.IsCancellationRequested){}
+            Volatile.Write(ref fullscreen,0);
+            return await GenesisJobs.RunWithProbe(new GenesisOptions(),ct=>Task.FromResult(true),timeout.Token,()=>false);
+        }).GetAwaiter().GetResult());
         Check("Playback clock: two-hour simulated timeline has no cumulative drift", () =>
         {
             var clock = new PrecisionPlaybackClock();

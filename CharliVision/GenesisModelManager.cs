@@ -31,17 +31,46 @@ internal sealed record GenesisOptions(string Profile="Balanced",string Model="au
 internal static class GenesisJobs
 {
     private static readonly SemaphoreSlim Gate=new(1,1);
-    internal static async Task<T> Run<T>(GenesisOptions options,Func<CancellationToken,Task<T>> work,CancellationToken cancellation)
+    internal static Task<T> Run<T>(GenesisOptions options,Func<CancellationToken,Task<T>> work,CancellationToken cancellation)
+        => RunWithProbe(options,work,cancellation,DisplayProbe.FullscreenForeground);
+
+    // Probe injection is internal and used by regression tests only.
+    internal static async Task<T> RunWithProbe<T>(GenesisOptions options,Func<CancellationToken,Task<T>> work,
+        CancellationToken cancellation,Func<bool> fullscreenForeground)
     {
-        if(options.Profile=="Gaming")throw new InvalidOperationException("Gaming-Profil: KI-Analyse ist deaktiviert.");
-        if(options.GamingProtection && DisplayProbe.FullscreenForeground())throw new InvalidOperationException("Gaming-Schutz: Vollbildanwendung aktiv.");
+        void EnsureAllowed()
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if(options.Profile=="Gaming")throw new InvalidOperationException("Gaming-Profil: KI-Analyse ist deaktiviert.");
+            if(options.GamingProtection && fullscreenForeground())throw new InvalidOperationException("Gaming-Schutz: Vollbildanwendung aktiv.");
+        }
+        EnsureAllowed();
         await Gate.WaitAsync(cancellation);
-        using var linked=CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        using var timer=new Timer(_=>{
-            if(options.GamingProtection && DisplayProbe.FullscreenForeground())
-                try{linked.Cancel();}catch(ObjectDisposedException){}
-        },null,TimeSpan.FromSeconds(1),TimeSpan.FromSeconds(1));
-        try{return await work(linked.Token);}
+        try
+        {
+            // A game may have entered fullscreen while this request was queued.
+            EnsureAllowed();
+            using var linked=CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            Timer? timer=null;
+            try
+            {
+                if(options.GamingProtection)
+                    timer=new Timer(_=>{
+                        if(fullscreenForeground())
+                            try{linked.Cancel();}catch(ObjectDisposedException){}
+                    },null,TimeSpan.FromSeconds(1),TimeSpan.FromSeconds(1));
+                linked.Token.ThrowIfCancellationRequested();
+                var result=await work(linked.Token);
+                linked.Token.ThrowIfCancellationRequested();
+                return result;
+            }
+            finally
+            {
+                // Wait for in-flight callbacks before releasing the job gate
+                // and disposing the linked cancellation source.
+                if(timer!=null)await timer.DisposeAsync();
+            }
+        }
         finally{Gate.Release();}
     }
 }
@@ -93,4 +122,3 @@ internal static class GenesisModelManager
             finally{try{if(!p.HasExited)p.Kill(true);}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}}
         },cancellation);
     }
-}
