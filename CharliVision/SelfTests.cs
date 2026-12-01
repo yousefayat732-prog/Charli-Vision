@@ -79,6 +79,32 @@ public static class SelfTests
             return host.OmniStatus.Contains("Gaming-Schutz", StringComparison.Ordinal) &&
                    (int)(type.GetField("_omniAttempts", flags)?.GetValue(host) ?? -1) == 0;
         });
+        Check("GENESIS CUDA integrity rejects missing, additional and modified DLLs", () => Task.Run(async () =>
+        {
+            string root=Path.Combine(Path.GetTempPath(),"cv-cuda-qa-"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            byte[] data=Encoding.UTF8.GetBytes("synthetic QA DLL bytes");
+            var expected=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase){{"test.dll",Convert.ToHexString(SHA256.HashData(data))}};
+            string path=Path.Combine(root,"test.dll");
+            async Task<bool> Reject()
+            {
+                try{await GenesisCudaIntegrity.VerifyFilesAsync(root,expected,CancellationToken.None);return false;}
+                catch(InvalidDataException){return true;}
+            }
+            try
+            {
+                File.WriteAllBytes(path,data);
+                await GenesisCudaIntegrity.VerifyFilesAsync(root,expected,CancellationToken.None);
+                data[0]^=1;File.WriteAllBytes(path,data);
+                if(!await Reject())return false;
+                data[0]^=1;File.WriteAllBytes(path,data);
+                File.WriteAllBytes(Path.Combine(root,"extra.dll"),data);
+                if(!await Reject())return false;
+                File.Delete(Path.Combine(root,"extra.dll"));File.Delete(path);
+                return await Reject();
+            }
+            finally{Directory.Delete(root,true);}
+        }).GetAwaiter().GetResult());
         Check("GENESIS gaming protection rechecks queued jobs before starting work", () => Task.Run(async () =>
         {
             int fullscreen=0, calls=0;

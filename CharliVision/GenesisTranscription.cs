@@ -110,7 +110,8 @@ internal static class GenesisTranscription
                 if(options.Device=="cuda")
                 {
                     string gpu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision","GenesisCuda12");
-                    if(Directory.Exists(gpu))psi.Environment["PATH"]=gpu+Path.PathSeparator+(psi.Environment.TryGetValue("PATH",out var oldPath)?oldPath:"");
+                    await GenesisCudaIntegrity.VerifyAsync(gpu,token);
+                    psi.Environment["PATH"]=gpu+Path.PathSeparator+(psi.Environment.TryGetValue("PATH",out var oldPath)?oldPath:"");
                 }
                 psi.Environment["HF_HUB_OFFLINE"]="1";
                 psi.Environment["PYTHONUTF8"]="1";
@@ -150,4 +151,3 @@ internal static class GenesisTranscription
         finally{Gate.Release();}
     }
 }
-

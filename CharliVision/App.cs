@@ -242,14 +242,15 @@ public class App : Application
             catch(Exception ex){File.WriteAllText(report,"FAIL: "+ex.Message);Shutdown(1);}
             return;
         }
-        if (e.Args.Contains("--omega-cpu-fallback-qa") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
+        if ((e.Args.Contains("--omega-cpu-fallback-qa") || e.Args.Contains("--omega-gpu-integrity-qa")) && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1")
         {
             string root=SettingsStore.DirectoryPath;
             Directory.CreateDirectory(root);
-            string report=Path.Combine(root,"omega-cpu-fallback-qa.txt");
+            bool expectFallback=e.Args.Contains("--omega-cpu-fallback-qa");
+            string report=Path.Combine(root,expectFallback?"omega-cpu-fallback-qa.txt":"omega-gpu-integrity-qa.txt");
             try
             {
-                if(Environment.GetEnvironmentVariable("CUDA_VISIBLE_DEVICES")!="-1")
+                if(expectFallback != (Environment.GetEnvironmentVariable("CUDA_VISIBLE_DEVICES")=="-1"))
                     throw new InvalidOperationException("QA requires process-local CUDA masking.");
                 string audio=Environment.GetEnvironmentVariable("CHARLI_GENESIS_TEST_AUDIO") ?? throw new InvalidOperationException("Missing authorized test audio.");
                 using var deadline=new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -258,8 +259,8 @@ public class App : Application
                 var progress=new GenesisRuntimeInstaller.SynchronousProgress(s=>messages.Enqueue(s));
                 var draft=Task.Run(()=>GenesisTranscription.RunAsync(audio,"en",progress,deadline.Token,options)).GetAwaiter().GetResult();
                 bool fallback=messages.Any(s=>s.Contains("CPU-Fallback",StringComparison.Ordinal));
-                bool pass=fallback && draft.IsTranscription && draft.HasWordTiming && draft.MatchedWords>=2;
-                File.WriteAllText(report,$"PASS={pass}; FALLBACK_OBSERVED={fallback}; WORDS={draft.MatchedWords}; CUDA_MASK_PROCESS_ONLY=true; CACHE_DISABLED=true");
+                bool pass=fallback==expectFallback && draft.IsTranscription && draft.HasWordTiming && draft.MatchedWords>=2;
+                File.WriteAllText(report,$"PASS={pass}; FALLBACK_OBSERVED={fallback}; WORDS={draft.MatchedWords}; CUDA_MASK_PROCESS_ONLY={expectFallback}; CACHE_DISABLED=true");
                 Shutdown(pass?0:1);
             }
             catch(Exception ex){File.WriteAllText(report,"FAIL: "+ex.Message);Shutdown(1);}
