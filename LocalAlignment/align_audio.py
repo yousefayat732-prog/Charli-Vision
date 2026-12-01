@@ -28,7 +28,7 @@ def progress(phase: str, percent: int) -> None:
     print("PROGRESS\t" + str(percent) + "\t" + phase, flush=True)
 
 def normalized(value: str) -> str:
-    return "".join(c for c in value.casefold() if unicodedata.category(c)[0] in "LN")
+    return "".join(c for c in unicodedata.normalize("NFC", value).casefold() if unicodedata.category(c)[0] in "LN")
 
 def lines_from_lyrics(path: Path) -> list[str]:
     if path.stat().st_size > 200_000:

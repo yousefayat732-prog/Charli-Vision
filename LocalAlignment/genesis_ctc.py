@@ -5,24 +5,33 @@ Timing is derived from model emissions, not text length.
 """
 import math,re,unicodedata
 
-def align_words(samples,lines,model,labels):
-    import torch
-    import torchaudio.functional as F
+def prepare_targets(lines,labels):
+    """Preserve source text/index while normalizing only equivalent glyphs."""
     if not labels or labels[0]!="-":raise ValueError("Unexpected CTC blank label")
     dictionary={c:i for i,c in enumerate(labels)}
     targets=[];words=[];source_index=0
     separator=dictionary.get("|")
     for line in lines:
         for token in re.findall(r"\S+",line):
-            if not any(unicodedata.category(c)[0] in "LN" for c in token):continue
+            # Lowercase rather than casefold: the German acoustic vocabulary
+            # contains sharp s, whose casefold would incorrectly force two s.
+            canonical=unicodedata.normalize("NFC",token).lower().replace("\u2019","'").replace("\u02bc","'")
+            if not any(unicodedata.category(c)[0] in "LN" for c in canonical):continue
             source_index+=1
-            chars=[c for c in token.casefold() if unicodedata.category(c)[0] in "LN" or c=="'"]
+            chars=[c for c in canonical if unicodedata.category(c)[0] in "LN" or c=="'" and c in dictionary]
             if not chars or any(c not in dictionary or dictionary[c]==0 for c in chars):continue
             if targets and separator is not None:targets.append(separator)
             begin=len(targets)
             targets.extend(dictionary[c] for c in chars)
             words.append((token,begin,len(targets),source_index))
     if not words or len(targets)>20000:raise ValueError("No compatible transcript tokens or transcript too long")
+    return targets,words
+
+
+def align_words(samples,lines,model,labels):
+    import torch
+    import torchaudio.functional as F
+    targets,words=prepare_targets(lines,labels)
     # These pinned Wav2Vec2 base bundles have a 320-sample stride, 400-sample
     # receptive field. Use overlapping chunks to bound attention memory.
     stride=320;field=400;core=24*16000;context=16000

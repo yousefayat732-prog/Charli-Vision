@@ -2829,7 +2829,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			}
 			return false;
 		});
-		Check("AutoSync: confirmed word timings reuse local song cache", () =>
+		Check("AutoSync: local draft metadata and imported word timings remain unverified", () =>
 		{
 			string text = Path.Combine(Path.GetTempPath(), "CVAutoSyncTest_" + Guid.NewGuid().ToString("N"));
 			Directory.CreateDirectory(text);
@@ -2845,11 +2845,13 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 						new LocalAlignmentService.Word("world", 1600L, 2300L, 0.89)
 					})
 				});
-				lyricsLibrary.ImportWords(key, preview.ToLyricsfile());
+				string draft = preview.ToLyricsfile();
+				if (!draft.Contains("Local AI alignment - requires review", StringComparison.Ordinal) || !preview.ToEnhancedLrc().Contains("unverified local AI draft", StringComparison.Ordinal)) return false;
+				lyricsLibrary.ImportWords(key, draft);
 				using LyricsService lyricsService = new LyricsService(null, lyricsLibrary);
 				LyricResult result2 = lyricsService.GetAsync("Owned Demo", "Test Artist", "Local", TimeSpan.FromSeconds(4L), CancellationToken.None).GetAwaiter().GetResult();
 				int result3;
-				if (result2.Quality == "Word" && result2.Lines.Count == 1)
+				if (result2.Quality == "Word" && result2.Lines.Count == 1 && result2.Status.Contains("nicht unabhängig verifiziert", StringComparison.Ordinal))
 				{
 					IReadOnlyList<LyricWord>? words = result2.Lines[0].Words;
 					result3 = ((words != null && words.Count == 2) ? 1 : 0);
@@ -2871,6 +2873,34 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 				}
 			}
 		});
+        Check("AutoSync: actual forced-alignment editor opens unverified without auto-import", () =>
+        {
+            if (Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA") != "1") return false;
+            var host = new MainWindow();
+            var track = new TrackState("Draft QA " + Guid.NewGuid().ToString("N"), "QA artist", "QA album", true, null, TimeSpan.FromSeconds(4));
+            string key = LyricsService.SongKey(track.Title, track.Artist, track.Album, track.Duration);
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(MainWindow);
+            type.GetField("_songKey", flags)!.SetValue(host, key);
+            type.GetField("_lastTrack", flags)!.SetValue(host, track);
+            var library = ((LyricsService)type.GetField("_lyricsService", flags)!.GetValue(host)!).Library;
+            var preview = new LocalAlignmentService.Preview("own.wav", "own.txt", "en", 4000, 0.5, 1, 2, new[]{2},
+                new[]{new LocalAlignmentService.Line("Hello", 1000, new[]{new LocalAlignmentService.Word("Hello",1000,1500,0.9)}),
+                      new LocalAlignmentService.Line("world", 2000, Array.Empty<LocalAlignmentService.Word>())});
+            LyricsEditorWindow? editor = null;
+            try
+            {
+                if (!host.ReviewGenesisLyrics(key, preview, null)) return false;
+                editor = (LyricsEditorWindow?)type.GetField("_lyricsEditor", flags)!.GetValue(host);
+                return editor != null && editor.IsVisible && editor.Title.Contains("Entwurf", StringComparison.Ordinal) &&
+                    !library.HasImport(key) && !host.ReviewGenesisLyrics(key, preview, null);
+            }
+            finally
+            {
+                editor?.Close();
+                LyricsEditorFiles.ClearDraft(SettingsStore.DirectoryPath, key);
+            }
+        });
 		Check("AutoSync: rejects nonexistent or invented word timings", () =>
 		{
 			try

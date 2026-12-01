@@ -316,6 +316,8 @@ public partial class MainWindow : Window, IComponentConnector
 				_ => "Keine ausreichend passenden Songtexte", 
 			};
 			string source = _lyricResult.Source;
+			if (source != null && (source.StartsWith("OMNISYNC", StringComparison.Ordinal) || source == "GENESIS AI" || source == "Lokale Audioausrichtung"))
+				value = "Lokale Zeitstempel; nicht unabhängig verifiziert";
 			if (source == null)
 			{
 				goto IL_00b0;
@@ -814,7 +816,7 @@ public partial class MainWindow : Window, IComponentConnector
         if(_lyricsEditor!=null && _lyricsEditor.IsLoaded){_lyricsEditor.Activate();return false;}
         if(LyricsEditorFiles.LoadDraft(SettingsStore.DirectoryPath,key)!=null)return false;
         var lines=preview.ToLyricLines();
-        var result=new LyricResult(lines,"Ungepruefter KI-Entwurf; bitte korrigieren",true,"GENESIS AI","Word");
+        var result=new LyricResult(lines,$"Ungeprüfter KI-Entwurf; {preview.MatchedWords}/{preview.SourceWords} Wörter zugeordnet, {preview.UncertainLines.Count} unsichere Zeilen. Bitte korrigieren.",true,"GENESIS AI",preview.HasWordTiming ? "Word" : "Line");
         _lyricsEditor=new LyricsEditorWindow(this,key,result) {Title="GENESIS AI - Entwurf pruefen und erst dann speichern"};
         if(owner!=null && owner.IsVisible)_lyricsEditor.Owner=owner;
         _lyricsEditor.Closed+=(_,_)=>_lyricsEditor=null;

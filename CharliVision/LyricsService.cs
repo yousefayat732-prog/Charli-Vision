@@ -208,7 +208,7 @@ public sealed class LyricsService : IDisposable
 				return words != null && words.Count > 0;
 			}))
 			{
-				LyricResult lyricResult = new LyricResult(readOnlyList, "Lokal ermittelte und bestätigte Wortzeitstempel", Synchronized: true, "Lokale Audioausrichtung", "Word");
+				LyricResult lyricResult = new LyricResult(readOnlyList, "Lokal gespeicherte Wortzeitstempel; nicht unabhängig verifiziert", Synchronized: true, "Lokale Audioausrichtung", "Word");
 				SetStatus(lyricResult);
 				LastCacheHit = true;
 				LastLookupMs = 0.0;

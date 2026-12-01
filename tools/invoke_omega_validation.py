@@ -58,7 +58,7 @@ def main():
             run([dotnet,"build","CharliVision.csproj","-c","Release","--no-restore","-warnaserror","-o",build],"build.txt",300)
         built=step("Locked build",compile_project)
         candidate=build/"CharliVision.dll"
-    for test in ("test_model_security.py","test_alignment_model_security.py","test_vocal_integrity.py","test_transcription_retry.py","test_model_download_repair.py"):
+    for test in ("test_model_security.py","test_alignment_model_security.py","test_vocal_integrity.py","test_transcription_retry.py","test_model_download_repair.py","test_ctc_unicode.py"):
         # Unit tests intentionally import sibling modules, not actual inference workers.
         step(test,lambda test=test:run([sys.executable,ROOT/"LocalAlignment"/test],test+".txt"))
     step("Installed runtime policy",lambda:run([sys.executable,"-I",ROOT/"LocalAlignment"/"genesis_runtime_policy.py"],"runtime-policy.txt"))

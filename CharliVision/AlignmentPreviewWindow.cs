@@ -80,7 +80,7 @@ public sealed class AlignmentPreviewWindow : Window
 		_status.Foreground = Brushes.LightSkyBlue;
 		_status.TextAlignment = TextAlignment.Center;
 		_status.Margin = new Thickness(12.0, 8.0, 12.0, 5.0);
-		_status.Text = $"{(result.IsTranscription ? "KI-Entwurf (nicht verifiziert)" : "Audioausrichtung")} · {result.MatchedWords}/{result.SourceWords} zugeordnet · {result.UncertainLines.Count} unsichere Zeilen";
+		_status.Text = $"{(result.IsTranscription ? "KI-Entwurf (nicht verifiziert)" : "Audioausrichtung (nicht verifiziert)")} · {result.MatchedWords}/{result.SourceWords} zugeordnet · {result.UncertainLines.Count} unsichere Zeilen";
 		_fallback.FontSize = 26.0;
 		_fallback.FontWeight = FontWeights.SemiBold;
 		_fallback.Foreground = Brushes.WhiteSmoke;

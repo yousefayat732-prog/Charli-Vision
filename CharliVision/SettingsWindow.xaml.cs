@@ -1020,7 +1020,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 		{
 			Microsoft.Win32.SaveFileDialog saveFileDialog = new Microsoft.Win32.SaveFileDialog
 			{
-				Title = "Bestätigte lokale Lyrics exportieren",
+				Title = "Ungeprüften lokalen KI-Entwurf exportieren",
 				FileName = Path.GetFileNameWithoutExtension(_alignmentPreview.AudioPath) + ".lrc",
 				Filter = "Enhanced LRC (Wortzeiten)|*.lrc|Lyricsfile YAML|*.yaml",
 				AddExtension = true
@@ -1029,7 +1029,7 @@ public partial class SettingsWindow : Window, IComponentConnector
 			{
 				string contents = (Path.GetExtension(saveFileDialog.FileName).Equals(".yaml", StringComparison.OrdinalIgnoreCase) ? _alignmentPreview.ToLyricsfile() : _alignmentPreview.ToEnhancedLrc());
 				File.WriteAllText(saveFileDialog.FileName, contents, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-				Status("Lokale Wort-Zeitstempel exportiert. Die Audio-Datei bleibt unverändert.");
+				Status("Ungeprüften KI-Entwurf exportiert. Die Audio-Datei bleibt unverändert.");
 			}
 		}
 	}
@@ -1061,14 +1061,13 @@ public partial class SettingsWindow : Window, IComponentConnector
 		}
 		else if (System.Windows.MessageBox.Show(this, "Sind die gewählte eigene Aufnahme und der eigene Text wirklich dieselbe Songversion wie der aktuell erkannte Titel?\n\n" + currentTrackForAlignment + "\n\nNur bei Übereinstimmung speichern.", "Wortzeiten zu Spotify-Titel zuordnen", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
 		{
-			string lyricsfile = _alignmentPreview.ToLyricsfile();
-			if (_host.SaveEditedLyrics(_alignmentTargetKey,lyricsfile,"Word"))
+			if (_host.ReviewGenesisLyrics(_alignmentTargetKey, _alignmentPreview, this))
 			{
-				Status("Lokale Wortzeitstempel diesem Song zugeordnet; Karaoke wird aktualisiert.");
+				Status("Audioausrichtung im Editor prüfen und ausdrücklich speichern. Unsichere Wortzeiten nicht übernehmen.");
 			}
 			else
 			{
-				Status("Import nicht möglich. Bitte erst einen Song abspielen.", warning: true);
+				Status("Entwurf kann nicht geöffnet werden. Vorhandene Lyrics oder Editor bleiben erhalten.", warning: true);
 			}
 		}
 	}

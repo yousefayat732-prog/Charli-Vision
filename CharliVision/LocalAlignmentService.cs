@@ -61,7 +61,7 @@ public static class LocalAlignmentService
 				["version"] = "1.0",
 				["metadata"] = new Dictionary<string, string>
 				{
-					["source"] = IsTranscription ? "Local AI transcription - requires review" : "Local user-owned audio",
+					["source"] = IsTranscription ? "Local AI transcription - requires review" : "Local AI alignment - requires review",
 					["language"] = Language
 				},
 				["lines"] = list
@@ -85,7 +85,7 @@ public static class LocalAlignmentService
 		public string ToEnhancedLrc()
 		{
 			StringBuilder stringBuilder = new StringBuilder();
-			stringBuilder.AppendLine("[by:CHARLI VISION - local user-provided audio]");
+			stringBuilder.AppendLine("[by:CHARLI VISION - unverified local AI draft]");
 			foreach (Line line in Lines)
 			{
 				stringBuilder.Append(Stamp(line.StartMs, '[', ']'));
@@ -255,7 +255,7 @@ public static class LocalAlignmentService
 		}
 		using FileStream source = File.OpenRead(audio);
 		using FileStream source2 = File.OpenRead(lyrics);
-		string s = "cv-alignment-ctc-v4|" + Convert.ToHexString(SHA256.HashData(source)) + "|" + Convert.ToHexString(SHA256.HashData(source2)) + "|" + language;
+		string s = "cv-alignment-ctc-v5|" + Convert.ToHexString(SHA256.HashData(source)) + "|" + Convert.ToHexString(SHA256.HashData(source2)) + "|" + language;
 		string text = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
 		return Path.Combine(path, text + ".json");
 	}

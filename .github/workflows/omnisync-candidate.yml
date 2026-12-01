@@ -29,6 +29,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python LocalAlignment/test_model_download_repair.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python LocalAlignment/test_ctc_unicode.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify vocal model integrity checks
         shell: pwsh
         run: |
