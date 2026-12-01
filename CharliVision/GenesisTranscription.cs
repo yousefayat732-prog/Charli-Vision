@@ -151,3 +151,4 @@ internal static class GenesisTranscription
         finally{Gate.Release();}
     }
 }
+

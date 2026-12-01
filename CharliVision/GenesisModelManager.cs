@@ -122,3 +122,4 @@ internal static class GenesisModelManager
             finally{try{if(!p.HasExited)p.Kill(true);}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}}
         },cancellation);
     }
+}
