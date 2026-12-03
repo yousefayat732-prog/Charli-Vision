@@ -883,7 +883,7 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			}
 		});
 		Check("V6: playback timeline arriving after metadata retries the right recording", () => MediaController.NeedsDurationRefresh(null, TimeSpan.FromSeconds(187L)) && !MediaController.NeedsDurationRefresh(TimeSpan.FromSeconds(187L), TimeSpan.FromMilliseconds(187700L)) && MediaController.NeedsDurationRefresh(TimeSpan.FromSeconds(187L), TimeSpan.FromSeconds(221L)));
-		Check("OMNISYNC: live QA waits for two hours and distinct tracks",()=>!LiveAcceptance.ShouldFinish(3600,30,3607)&&!LiveAcceptance.ShouldFinish(7200,29,7207)&&LiveAcceptance.ShouldFinish(7200,30,7207)&&LiveAcceptance.ShouldFinish(7100,24,14400)&&!LiveAcceptance.MeetsTarget(7100,30));
+		Check("OMNISYNC: live QA waits for two hours and distinct tracks",()=>!LiveAcceptance.ShouldFinish(3600,30,3607)&&!LiveAcceptance.ShouldFinish(7200,29,7207)&&LiveAcceptance.ShouldFinish(7200,30,7207)&&LiveAcceptance.ShouldFinish(7100,24,14400)&&!LiveAcceptance.MeetsTarget(7100,30)&&!LiveAcceptance.MeetsTarget(1800,30)&&!LiveAcceptance.MeetsTarget(double.PositiveInfinity,30)&&!LiveAcceptance.MeetsTarget(double.NaN,30));
 
         Check("V6: automatic retries back off without network flooding", () => LyricsRecoveryPolicy.Delay(1, "Rate-Limit") == TimeSpan.FromSeconds(65L) && LyricsRecoveryPolicy.Delay(2, "ProviderError") == TimeSpan.FromSeconds(130L) && LyricsRecoveryPolicy.Delay(7, "Kein ausreichend passender Liedtext gefunden") == TimeSpan.FromMinutes(5L));
 		Check("V6: before first real timestamp the next real line is visible", () =>

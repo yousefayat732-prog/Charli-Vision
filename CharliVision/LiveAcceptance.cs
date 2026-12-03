@@ -16,7 +16,7 @@ internal static class LiveAcceptance
     internal static bool Requested => Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1" &&
         Array.Exists(Environment.GetCommandLineArgs(),arg=>arg=="--infinity-live-qa");
 
-    internal static bool MeetsTarget(double active,int tracks)=>active>=7200 && tracks>=30;
+    internal static bool MeetsTarget(double active,int tracks)=>double.IsFinite(active) && active>=7200 && tracks>=30;
     internal static bool ShouldFinish(double active,int tracks,double elapsed)=>MeetsTarget(active,tracks)||elapsed>=14400;
     internal static void Start(Application app)
     {
