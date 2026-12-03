@@ -159,13 +159,44 @@ internal sealed class SignedVisionSource : IUpdateSource
 		return false;
 	}
 
+	internal static void RejectAmbiguousMetadata(byte[] raw)
+	{
+		using JsonDocument doc = JsonDocument.Parse(raw);
+		static void Check(JsonElement node)
+		{
+			if (node.ValueKind == JsonValueKind.Object)
+			{
+				var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				foreach (JsonProperty property in node.EnumerateObject())
+				{
+					if (!names.Add(property.Name)) throw new InvalidDataException("Mehrdeutige Update-Metadaten.");
+					Check(property.Value);
+				}
+			}
+			else if (node.ValueKind == JsonValueKind.Array)
+				foreach (JsonElement item in node.EnumerateArray()) Check(item);
+		}
+		Check(doc.RootElement);
+	}
+
+	internal static VelopackAsset[] SelectReleaseAssets(VelopackAsset[] assets, string tag)
+	{
+		StableReleaseBase(tag);
+		var selected = assets.Where(a => BelongsToRelease(a, tag)).ToArray();
+		if (selected.Count(a => a.Type.ToString() == "Full") != 1 ||
+			selected.Count(a => a.Type.ToString() == "Delta") > 1)
+			throw new InvalidDataException("Signiertes Vollpaket fehlt oder ist mehrdeutig.");
+		return selected;
+	}
+
 	private static VelopackAssetFeed Authenticate(byte[] raw, byte[] signature)
 	{
 		if (!VisionUpdateService.VerifySignedManifest(raw, signature))
 		{
 			throw new InvalidDataException("Update-Index-Signatur ungültig.");
 		}
-		VelopackAssetFeed velopackAssetFeed = VelopackAssetFeed.FromJson(Encoding.UTF8.GetString(raw));
+		RejectAmbiguousMetadata(raw);
+		VelopackAssetFeed velopackAssetFeed = VelopackAssetFeed.FromJson(new UTF8Encoding(false, true).GetString(raw));
 		if (velopackAssetFeed.Assets == null || velopackAssetFeed.Assets.Length == 0 || velopackAssetFeed.Assets.Any((VelopackAsset a) => !ValidAsset(a)))
 		{
 			throw new InvalidDataException("Unzulässige signierte Pakete.");
@@ -193,11 +224,7 @@ internal sealed class SignedVisionSource : IUpdateSource
 				buffer[0] = rawTask;
 				buffer[1] = signatureTask;
 				await Task.WhenAll<byte[]>(buffer);
-				VelopackAsset[] array = Authenticate(await rawTask, await signatureTask).Assets.Where((VelopackAsset a) => BelongsToRelease(a, release.Tag)).ToArray();
-				if (!array.Any((VelopackAsset a) => a.Type.ToString() == "Full" && "v" + a.Version.ToString() == release.Tag))
-				{
-					throw new InvalidDataException("Signiertes Vollpaket der Release-Version fehlt.");
-				}
+				VelopackAsset[] array = SelectReleaseAssets(Authenticate(await rawTask, await signatureTask).Assets, release.Tag);
 				_inner = new SimpleWebSource(release.Base);
 				_trusted = array;
 				return new VelopackAssetFeed

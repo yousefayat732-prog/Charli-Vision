@@ -26,6 +26,19 @@ try {
         if (-not $rejected) { throw 'Expected rejection did not occur.' }
         if (Test-Path "$feed.sig") { throw 'Rejected request left a signature.' }
     }
+    $original=[IO.File]::ReadAllText($feed)
+    [IO.File]::WriteAllText($feed,$original.Replace('"Size":','"Size":1,"Size":'))
+    ExpectRejection { & $signer -FeedPath $feed -PrivateKeyPath $private -PrivateKeyPassword $password -TrustedPublicKeyPath $public -Version $version -PackageId $id }
+    [IO.File]::WriteAllText($feed,$original)
+    $prod='CharliVision.Desktop'
+    $prodName="$prod-$version-full.nupkg"
+    $prodFile=Join-Path $root $prodName
+    Copy-Item -LiteralPath $package -Destination $prodFile
+    $prodFeed=Join-Path $root 'production-fixture.json'
+    @{Assets=@(@{PackageId=$prod;Version=$version;Type='Full';FileName=$prodName;Size=(Get-Item $prodFile).Length;SHA256=(Get-FileHash $prodFile -Algorithm SHA256).Hash})}|ConvertTo-Json -Depth 4 -Compress|Set-Content -Encoding utf8 -NoNewline $prodFeed
+    $rejected=$false
+    try{& $signer -FeedPath $prodFeed -PrivateKeyPath $private -PrivateKeyPassword $password -TrustedPublicKeyPath $public -Version $version -PackageId $prod}catch{if($_.Exception.Message -notmatch 'embedded production trust anchor'){throw};$rejected=$true}
+    if(!$rejected -or (Test-Path "$prodFeed.sig")){throw 'Test key must never sign production identity'}
     $wrongPassword=ConvertTo-SecureString 'intentionally wrong test password' -AsPlainText -Force
     ExpectRejection { & $signer -FeedPath $feed -PrivateKeyPath $private -PrivateKeyPassword $wrongPassword -TrustedPublicKeyPath $public -Version $version -PackageId $id }
     $wrongPassword.Dispose()
@@ -36,7 +49,25 @@ try {
     Remove-Item -LiteralPath "$feed.sig"
     [IO.File]::WriteAllText($package,'controlled test packagE')
     ExpectRejection { & $signer -FeedPath $feed -PrivateKeyPath $private -PrivateKeyPassword $password -TrustedPublicKeyPath $public -Version $version -PackageId $id }
-    Write-Output 'PASS: trusted signing, wrong key rejection and same-size package tampering.'
+    [IO.File]::WriteAllText($package,'controlled test package')
+    $base = (Get-Content -LiteralPath $feed -Raw | ConvertFrom-Json).Assets[0]
+    $deltaName="$id-$version-delta.nupkg"
+    $deltaPath=Join-Path $root $deltaName
+    [IO.File]::WriteAllText($deltaPath,'controlled delta')
+    $delta=@{PackageId=$id;Version=$version;Type='Delta';FileName=$deltaName;Size=(Get-Item $deltaPath).Length;SHA256=(Get-FileHash $deltaPath -Algorithm SHA256).Hash}
+    @{Assets=@($base,$delta,$delta)} | ConvertTo-Json -Depth 4 -Compress | Set-Content -Encoding utf8 -NoNewline $feed
+    ExpectRejection { & $signer -FeedPath $feed -PrivateKeyPath $private -PrivateKeyPassword $password -TrustedPublicKeyPath $public -Version $version -PackageId $id }
+    @{Assets=@($base,$delta)} | ConvertTo-Json -Depth 4 -Compress | Set-Content -Encoding utf8 -NoNewline $feed
+    & $signer -FeedPath $feed -PrivateKeyPath $private -PrivateKeyPassword $password -TrustedPublicKeyPath $public -Version $version -PackageId $id
+    if(-not $key1.VerifyData([IO.File]::ReadAllBytes($feed),[Convert]::FromBase64String([IO.File]::ReadAllText("$feed.sig")),[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pss)){throw 'Full-plus-delta signature failed'}
+    $verifier=Join-Path $PSScriptRoot 'Verify-SignedReleaseFeed.ps1'
+    $fp=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($key1.ExportSubjectPublicKeyInfo()))
+    & $verifier -FeedPath $feed -TrustedPublicKeyPath $public -ExpectedPublicFingerprint $fp -Version $version -PackageId $id
+    $wrongFingerprint=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($key2.ExportSubjectPublicKeyInfo()))
+    $rejected=$false
+    try { & $verifier -FeedPath $feed -TrustedPublicKeyPath $public -ExpectedPublicFingerprint $wrongFingerprint -Version $version -PackageId $id } catch {$rejected=$true}
+    if(!$rejected){throw 'Verifier accepted unexpected separately pinned fingerprint'}
+    Write-Output 'PASS: trusted signing, wrong key, same-size tampering, duplicate delta rejection, valid full plus delta, and read-only feed verification.'
 } finally {
     $key1.Dispose(); $key2.Dispose(); if($null -ne $password){$password.Dispose()}
     if ((Resolve-Path -LiteralPath $root).Path.StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $root -Recurse -Force }

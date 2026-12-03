@@ -2599,6 +2599,27 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			VelopackAsset a = VelopackAssetFeed.FromJson("{\"Assets\":[{\"PackageId\":\"CharliVision.Desktop\",\"Version\":\"1.7.3\",\"Type\":\"Full\",\"FileName\":\"CharliVision.Desktop-1.7.3-full.nupkg\",\"SHA1\":\"" + new string('A', 40) + "\",\"SHA256\":\"" + new string('B', 64) + "\",\"Size\":123}]}").Assets[0];
 			return SignedVisionSource.BelongsToRelease(a, "v1.7.3") && !SignedVisionSource.BelongsToRelease(a, "v1.7.2");
 		});
+        Check("Updater: duplicate or case-ambiguous metadata is rejected", () =>
+        {
+            SignedVisionSource.RejectAmbiguousMetadata(Encoding.UTF8.GetBytes("{\"Assets\":[{\"Size\":1}]}"));
+            foreach (string invalid in new[] {"{\"Assets\":[],\"assets\":[]}", "{\"Assets\":[{\"Size\":1,\"Size\":2}]}", "{\"Assets\":[{\"Notes\":{\"x\":1,\"X\":2}}]}"})
+            {
+                try { SignedVisionSource.RejectAmbiguousMetadata(Encoding.UTF8.GetBytes(invalid)); return false; }
+                catch (InvalidDataException) { }
+            }
+            return true;
+        });
+        Check("Updater: exactly one matching signed full package", () =>
+        {
+            var a=VelopackAssetFeed.FromJson("{\"Assets\":[{\"PackageId\":\"CharliVision.Desktop\",\"Version\":\"12.5.0\",\"Type\":\"Full\",\"FileName\":\"CharliVision.Desktop-12.5.0-full.nupkg\",\"SHA256\":\""+new string('B',64)+"\",\"Size\":123}]}").Assets[0];
+            if(SignedVisionSource.SelectReleaseAssets(new[]{a},"v12.5.0").Length!=1)return false;
+            foreach(var invalid in new[]{Array.Empty<VelopackAsset>(),new[]{a,a}})
+            {
+                try { SignedVisionSource.SelectReleaseAssets(invalid,"v12.5.0");return false; }
+                catch(InvalidDataException){}
+            }
+            return true;
+        });
         Check("Updater: final cached package must match signed SHA256 and size", () =>
         {
             string path=Path.Combine(Path.GetTempPath(),"cv-package-qa-"+Guid.NewGuid().ToString("N"));
