@@ -54,6 +54,7 @@ jobs:
             if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) {
               $q = "$env:APPDATA/CharliVision-Reconstructed-QA"
               Get-ChildItem $q -Filter '*qa.txt' -File | ForEach-Object { Get-Content $_.FullName }
+              if (Test-Path "$q/v6-overlay-e2e.txt") { Get-Content "$q/v6-overlay-e2e.txt" }
               if (Test-Path "$q/self-test.txt") { Get-Content "$q/self-test.txt" | Where-Object {$_ -like 'FAIL:*'} }
               throw "$test failed"
             }
@@ -117,20 +118,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native runtime smoke test failed' }
           & $python -I tools/Test-GenesisAudioFormats.py
           if ($LASTEXITCODE -ne 0) { throw 'Local audio format regression failed' }
+      - name: Collect actual QA reports
+        if: always()
+        shell: pwsh
+        run: |
+          $dest = "$env:RUNNER_TEMP/vision-qa-reports"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          foreach ($name in 'self-test.txt','v4-window-gui-qa.txt','v6-overlay-e2e.txt') {
+            $file = "$env:APPDATA/CharliVision-Reconstructed-QA/$name"
+            if (Test-Path $file) { Copy-Item -LiteralPath $file -Destination $dest }
+          }
+          $native = "$env:APPDATA/CharliVision-Reconstructed-QA-CandidateNative/genesis-runtime-qa.txt"
+          if (Test-Path $native) { Copy-Item -LiteralPath $native -Destination $dest }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: genesis-clean-runtime-report
-          path: ${{ env.APPDATA }}/CharliVision-Reconstructed-QA-CandidateNative/genesis-runtime-qa.txt
+          name: vision-qa-reports
+          path: ${{ runner.temp }}/vision-qa-reports
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: charli-vision-v12.3.0-rc.1-unsigned
           path: ${{ runner.temp }}/vision-packages
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: omnisync-self-test-report
-          path: ${{ env.APPDATA }}/CharliVision-Reconstructed-QA/self-test.txt
-          if-no-files-found: warn

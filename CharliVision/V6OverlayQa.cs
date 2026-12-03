@@ -24,24 +24,44 @@ internal static class V6OverlayQa
 		(typeof(MainWindow).GetMethod(name, Fields) ?? throw new MissingMethodException(name)).Invoke(host, null);
 	}
 
+	private static LyricResult LocalFixture(string mode)
+	{
+		const string prior = "Before the beat";
+		const string active = "Hold this word";
+		const string after = "After the beat";
+		if (mode == "Plain")
+			return new LyricResult(Array.Empty<LyricLine>(), "QA plain", false, "QA fixture", "Plain", prior+"\n"+active+"\n"+after);
+		var lines = LyricsService.ParseLrc("[00:01.00]"+prior+"\n[00:03.00]"+active+"\n[00:06.00]"+after);
+		if (mode == "Line")
+			return new LyricResult(lines, "QA line", true, "QA fixture", "Line");
+		var wordLines = new LyricLine[] {
+			new(TimeSpan.FromSeconds(1), prior, new[]{new LyricWord(TimeSpan.FromSeconds(1),TimeSpan.FromSeconds(2),prior)}),
+			new(TimeSpan.FromSeconds(3), active, new[]{new LyricWord(TimeSpan.FromSeconds(3),TimeSpan.FromSeconds(4),"Hold"),new LyricWord(TimeSpan.FromSeconds(4),TimeSpan.FromSeconds(4.5)," this"),new LyricWord(TimeSpan.FromSeconds(4.5),TimeSpan.FromSeconds(5.5)," word")}),
+			new(TimeSpan.FromSeconds(6), after, new[]{new LyricWord(TimeSpan.FromSeconds(6),TimeSpan.FromSeconds(7),after)})
+		};
+		return new LyricResult(wordLines, "QA word", true, "QA fixture", "Word");
+	}
+
 	public static bool Run()
 	{
+		bool local = Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA") == "1" && Environment.GetEnvironmentVariable("CHARLI_VISION_LOCAL_RENDER_QA") == "1";
 		List<string> list = new List<string>
 		{
 			"CHARLI VISION — V6 NATIVE WPF LYRICS E2E",
 			DateTimeOffset.Now.ToString("u"),
-			"Actual public LRCLIB transport and native WPF controls;",
+			local ? "Fixture-based format and native WPF regression; live-provider connectivity is tested separately." : "Actual public LRCLIB transport and native WPF controls;",
 			"test clock is synthetic, not a claim of real Spotify playback."
 		};
 		bool flag = true;
 		try
 		{
 			LyricsService source = new LyricsService();
+			source.ConfigureOmni(new AppSettings { OmniEnabled = true, OmniOnlineWordUpgrade = true, OmniLrclib = true, OmniBetter = true, OmniOvh = true });
 			try
 			{
 				(string, string, string, string, double)[] array = new (string, string, string, string, double)[3]
 				{
-					("Word", "Yellow", "Coldplay", "Parachutes", 0.0),
+					("Word", "Yellow", "Coldplay", "Parachutes", 267.0),
 					("Line", "Du hast", "Rammstein", "Sehnsucht", 0.0),
 					("Plain", "Hello There", "The Freshmen", "", 229.0)
 				};
@@ -54,7 +74,13 @@ internal static class V6OverlayQa
 						try
 						{
 							TimeSpan? duration = ((entry.Seconds > 1.0) ? new TimeSpan?(TimeSpan.FromSeconds(entry.Seconds)) : ((TimeSpan?)null));
-							LyricResult result = Task.Run(() => source.GetAsync(entry.Title, entry.Artist, entry.Album, duration, cts.Token)).GetAwaiter().GetResult();
+							LyricResult result = local ? LocalFixture(entry.Mode) : Task.Run(() => source.GetAsync(entry.Title, entry.Artist, entry.Album, duration, cts.Token)).GetAwaiter().GetResult();
+							if (!local && entry.Mode == "Word" && result.Quality != "Word")
+							{
+								LyricResult? upgrade = Task.Run(() => source.TryUpgradeWordsAsync(entry.Title, entry.Artist, entry.Album, duration, cts.Token)).GetAwaiter().GetResult();
+								if (upgrade?.Quality == "Word") result = upgrade;
+							}
+							list.Add("SOURCE: " + entry.Mode + " initial/upgrade result " + result.Quality + " via " + result.Source + "; " + result.Status);
 							if (result.Quality != entry.Mode)
 							{
 								throw new InvalidOperationException("Expected " + entry.Mode + " but received " + result.Quality);
@@ -129,7 +155,7 @@ internal static class V6OverlayQa
 							{
 								pngBitmapEncoder.Save(stream);
 							}
-							list.Add("PASS: " + entry.Mode + " online provider -> native visible WPF -> PNG, cues=" + result.Lines.Count + " bytes=" + new FileInfo(text).Length);
+							list.Add("PASS: " + entry.Mode + (local ? " local fixture" : " online provider") + " -> native WPF -> PNG, cues=" + result.Lines.Count + " bytes=" + new FileInfo(text).Length);
 						}
 						finally
 						{

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -50,6 +52,50 @@ internal static class BetterLyricsTtml
 		return item.Attributes().FirstOrDefault((XAttribute x) => x.Name.LocalName == name)?.Value;
 	}
 
+	private static string NormalizeLineText(string value) => Regex.Replace(value, @"\s+", " ").Trim();
+
+	// TTML uses text nodes between timed spans for separators. Preserve them
+	// without inventing timestamps or adding spaces between CJK characters.
+	private static string[]? TimedTextParts(XElement line, XElement[] leaves)
+	{
+		var indices = leaves.Select((span, i) => (span, i)).ToDictionary(x => x.span, x => x.i);
+		var parts = leaves.Select(_ => new StringBuilder()).ToArray();
+		int last = -1;
+		foreach (XNode node in line.DescendantNodes())
+		{
+			if (node is XElement element && indices.TryGetValue(element, out int index))
+				last = index;
+			else if (node is XText fragment)
+			{
+				var owner = fragment.Ancestors().FirstOrDefault(indices.ContainsKey);
+				if (owner != null) parts[indices[owner]].Append(fragment.Value);
+				else
+				{
+					// Lexical material without time bounds must stay line-only.
+					if (!string.IsNullOrWhiteSpace(fragment.Value)) return null;
+					if (last >= 0) parts[last].Append(fragment.Value);
+				}
+			}
+		}
+		bool previousSpace = true;
+		var result = new string[parts.Length];
+		for (int i = 0; i < parts.Length; i++)
+		{
+			var value = new StringBuilder();
+			foreach (char c in parts[i].ToString())
+			{
+				if (char.IsWhiteSpace(c))
+				{
+					if (!previousSpace) value.Append(' ');
+					previousSpace = true;
+				}
+				else { value.Append(c); previousSpace = false; }
+			}
+			result[i] = value.ToString();
+		}
+		return result;
+	}
+
 	public static IReadOnlyList<LyricLine> Parse(string? raw, TimeSpan? duration = null)
 	{
 		if (string.IsNullOrWhiteSpace(raw) || raw.Length > 200000)
@@ -65,7 +111,7 @@ internal static class BetterLyricsTtml
 				MaxCharactersInDocument = 220000L,
 				IgnoreComments = true
 			});
-			XDocument xDocument = XDocument.Load(reader, LoadOptions.None);
+			XDocument xDocument = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
 			if (xDocument.Root?.Name.LocalName != "tt")
 			{
 				return Array.Empty<LyricLine>();
@@ -86,7 +132,8 @@ internal static class BetterLyricsTtml
 				XElement[] array = (from e in item.Descendants()
 					where e.Name.LocalName == "span" && !e.Elements().Any((XElement child) => child.Name.LocalName == "span")
 					select e).ToArray();
-				string text = ((array.Length != 0) ? string.Concat(array.Select((XElement x) => x.Value)) : item.Value).Trim();
+				string text = NormalizeLineText(item.Value);
+				string[]? timedText = array.Length > 0 && array.Length <= 70 ? TimedTextParts(item, array) : null;
 				if (text.Length == 0 || text.Length > 400)
 				{
 					continue;
@@ -94,7 +141,7 @@ internal static class BetterLyricsTtml
 				List<LyricWord> list2 = new List<LyricWord>();
 				bool flag = Stamp(Attr(item, "end"), out var time2);
 				int num = array.Length;
-				bool flag2 = ((num > 0 && num <= 70) & flag) && time2 > time;
+				bool flag2 = timedText != null && flag && time2 > time;
 				if (flag2)
 				{
 					XElement[] array2 = array;
@@ -104,7 +151,7 @@ internal static class BetterLyricsTtml
 					for (num = 0; num < array2.Length; list2.Add(new LyricWord(time3, time4, value)), num++)
 					{
 						XElement xElement = array2[num];
-						value = xElement.Value;
+						value = timedText![num];
 						if (!string.IsNullOrWhiteSpace(value) && Stamp(Attr(xElement, "begin"), out time3) && Stamp(Attr(xElement, "end"), out time4) && !(time3 < time) && !(time4 <= time3) && !(time4 > time2))
 						{
 							if (list2.Count <= 0)

@@ -1881,6 +1881,22 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			}
 			return false;
 		});
+        Check("TTML: actual text-node spaces between timed spans preserved", () =>
+        {
+            var lines=BetterLyricsTtml.Parse("<tt><body><p begin=\"1\" end=\"4\"><span begin=\"1\" end=\"2\">Hello</span> <span begin=\"2\" end=\"3\">future</span> <span begin=\"3\" end=\"4\">world</span></p></body></tt>");
+            var words=lines.Count==1 ? lines[0].Words : null;
+            return words!=null && words.Count==3 && lines[0].Text=="Hello future world" && string.Concat(words.Select(w=>w.Text)).Trim()==lines[0].Text && words[1].Start==TimeSpan.FromSeconds(2);
+        });
+        Check("TTML: untimed lexical text preserved but not assigned invented times", () =>
+        {
+            var lines=BetterLyricsTtml.Parse("<tt><body><p begin=\"1\" end=\"3\"><span begin=\"1\" end=\"2\">Hello</span> missing <span begin=\"2\" end=\"3\">world</span></p></body></tt>");
+            return lines.Count==1 && lines[0].Text=="Hello missing world" && (lines[0].Words?.Count ?? 0)==0;
+        });
+        Check("TTML: adjacent timed CJK spans do not acquire spaces", () =>
+        {
+            var lines=BetterLyricsTtml.Parse("<tt><p begin=\"1\" end=\"3\"><span begin=\"1\" end=\"2\">\u3053</span><span begin=\"2\" end=\"3\">\u306E</span></p></tt>");
+            return lines.Count==1 && lines[0].Text=="\u3053\u306E" && lines[0].Words?.Count==2;
+        });
 		Check("V7: TTML rejects invalid/unbounded external document", () => BetterLyricsTtml.Parse("<!DOCTYPE tt [<!ENTITY leak SYSTEM \"file:///C:/Windows/win.ini\">]><tt><body><p begin=\"1.0\">&leak;</p></body></tt>").Count == 0 && BetterLyricsTtml.Parse("<tt><p begin=\"bad\">No clock</p></tt>").Count == 0);
 		Check("V7: cached YouTube-Music word lyrics rescue unavailable LRCLIB", () =>
 		{
