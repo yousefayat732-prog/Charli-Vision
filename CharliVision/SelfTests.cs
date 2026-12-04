@@ -2923,6 +2923,20 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			typeof(MainWindow).GetMethod("ShowPlainLyrics", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(mainWindow, null);
 			return mainWindow.TitleRegion.Visibility == Visibility.Visible && mainWindow.PlainLyricsReader.Visibility == Visibility.Visible && mainWindow.PlainLyricsText.Text.Contains("A sample line") && mainWindow.SynchronizedActiveText == "";
 		});
+#if !CHARLI_DISTRIBUTION
+        Check("QA display: explicit ID does not fall back, secondary role resolves uniquely", () =>
+        {
+            var screens=new[]{(@"\\.\DISPLAY1",false),(@"\\.\DISPLAY2",true)};
+            var swapped=new[]{(@"\\.\DISPLAY1",true),(@"\\.\DISPLAY2",false)};
+            var ambiguous=new[]{(@"\\.\DISPLAY1",false),(@"\\.\DISPLAY2",true),(@"\\.\DISPLAY3",false)};
+            return OmegaSecondaryDisplayQa.SelectDevice("2",screens)==null
+                && OmegaSecondaryDisplayQa.SelectDevice("secondary",screens)==@"\\.\DISPLAY1"
+                && OmegaSecondaryDisplayQa.SelectDevice("secondary",swapped)==@"\\.\DISPLAY2"
+                && OmegaSecondaryDisplayQa.SelectDevice("1",screens)==@"\\.\DISPLAY1"
+                && OmegaSecondaryDisplayQa.SelectDevice("secondary",ambiguous)==null
+                && OmegaSecondaryDisplayQa.SelectDevice("bogus",screens)==null;
+        });
+#endif
 		Check("Repair: closing the glass menu twice is safe", () =>
 		{
 			MainWindow host = new MainWindow();
@@ -2934,7 +2948,11 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			{
 			});
 			GlassMenuWindow glassMenuWindow = new GlassMenuWindow(host, new AppSettings(), hotkeys, new Point(350.0, 400.0));
+#if !CHARLI_DISTRIBUTION
+            OmegaSecondaryDisplayQa.Show(glassMenuWindow);
+#else
 			glassMenuWindow.Show();
+#endif
 			MethodInfo? method = typeof(GlassMenuWindow).GetMethod("RequestClose", BindingFlags.Instance | BindingFlags.NonPublic);
 			method?.Invoke(glassMenuWindow, null);
 			method?.Invoke(glassMenuWindow, null);

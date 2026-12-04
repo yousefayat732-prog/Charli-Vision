@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AssemblyName>CharliVision</AssemblyName>
+    <DefaultItemExcludes>$(DefaultItemExcludes);OMEGA_FINALITY\**\*</DefaultItemExcludes>
     <GenerateAssemblyInfo>False</GenerateAssemblyInfo><Nullable>enable</Nullable>
     <OutputType>WinExe</OutputType>
     <UseWPF>True</UseWPF>
@@ -18,6 +19,15 @@
   <PropertyGroup>
     <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(CharliDistribution)' == 'true'">
+    <DefineConstants>$(DefineConstants);CHARLI_DISTRIBUTION</DefineConstants>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <PathMap>$(MSBuildProjectDirectory)=/_/CharliVision</PathMap>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CharliDistribution)' == 'true'">
+    <Compile Remove="CharliVision\OmegaSecondaryDisplayQa.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Page Remove="CharliVision\GlassMenuWindow.xaml" />
     <Page Remove="CharliVision\MainWindow.xaml" />

@@ -98,6 +98,12 @@ internal static class LiveAcceptance
         };
         File.WriteAllText(samplesPath,"");
         Save("RUNNING");
-        host.Show();host.Activate();timer.Start();
+#if !CHARLI_DISTRIBUTION
+        if(OmegaSecondaryDisplayQa.Requested)OmegaSecondaryDisplayQa.Show(host);
+        else {host.Show();host.Activate();}
+#else
+        host.Show();host.Activate();
+#endif
+        timer.Start();
     }
 }

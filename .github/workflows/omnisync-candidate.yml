@@ -18,7 +18,7 @@ jobs:
         run: |
           dotnet restore CharliVision.csproj -r win-x64 --locked-mode
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish CharliVision.csproj -c Release -r win-x64 --self-contained true --no-restore -warnaserror -p:PublishSingleFile=false -o "$env:RUNNER_TEMP/vision-publish"
+          dotnet publish CharliVision.csproj -c Release -r win-x64 --self-contained true --no-restore -warnaserror -p:PublishSingleFile=false -p:CharliDistribution=true -o "$env:RUNNER_TEMP/vision-publish"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify pinned model and checkpoint integrity
         shell: pwsh
@@ -46,6 +46,9 @@ jobs:
       - name: Verify release-feed signing safeguards
         shell: pwsh
         run: ./tools/Test-ReleaseFeedSigner.ps1
+      - name: Verify isolated encrypted key recovery
+        shell: pwsh
+        run: ./tools/Test-ExistingKeyRecovery.ps1
       - name: Isolated self tests and synthetic WPF QA
         shell: pwsh
         run: |
