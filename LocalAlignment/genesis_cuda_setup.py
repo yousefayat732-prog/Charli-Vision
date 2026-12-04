@@ -6,6 +6,26 @@ PACKAGES=[
 ("nvidia-cuda-runtime-cu12","12.6.77","86c58044c824bf3c173c49a2dbc7a6c8b53cb4e4dca50068be0bf64e9dab3f7f")]
 def digest(p):
     with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+# Exact License.txt bytes supplied in each SHA-pinned Windows wheel.
+NOTICE_HASHES={
+ "nvidia-cublas-cu12":"ad6f5853fba0ca0d159d0f58d49ae49830c2f8c93f7a92648b9ce90adb4c6ccd",
+ "nvidia-cudnn-cu12":"d003afab170c287efb97997404499a22387b9e08475a98ba87ee3b949c37357a",
+ "nvidia-cuda-runtime-cu12":"ad6f5853fba0ca0d159d0f58d49ae49830c2f8c93f7a92648b9ce90adb4c6ccd",
+}
+def preserve_license(wheel,stage,name,version,expected):
+    if not name or not version or not all(c in "abcdefghijklmnopqrstuvwxyz0123456789-." for c in name+version):
+        raise ValueError("Invalid license identity")
+    member=f"{name.replace('-','_')}-{version}.dist-info/License.txt"
+    matches=[m for m in wheel.infolist() if m.filename==member]
+    if len(matches)!=1 or not 1<=matches[0].file_size<=100000:
+        raise ValueError("NVIDIA wheel license is missing, duplicate or oversized")
+    raw=wheel.read(matches[0])
+    if hashlib.sha256(raw).hexdigest()!=expected:
+        raise ValueError("NVIDIA wheel license checksum mismatch")
+    folder=stage/"licenses"
+    folder.mkdir(exist_ok=True)
+    with (folder/f"{name}-{version}-License.txt").open("xb") as f:
+        f.write(raw)
 def main():
     target=pathlib.Path(sys.argv[1]).resolve()
     if target.exists():raise ValueError("Use a new destination")
@@ -29,6 +49,7 @@ def main():
                 if count!=item["size"]:raise ValueError("Incomplete download")
             if digest(p)!=expected:raise ValueError("Wheel checksum mismatch")
             with zipfile.ZipFile(p) as z:
+                preserve_license(z,stage,name,version,NOTICE_HASHES[name])
                 for m in z.infolist():
                     n=pathlib.PurePosixPath(m.filename)
                     if n.suffix.lower()!=".dll" or "bin" not in n.parts:continue

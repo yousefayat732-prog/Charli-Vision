@@ -72,7 +72,7 @@ def main():
                         if repo is not None and repo.attrib.get("url"):extra["externalReferences"]=[{"type":"vcs","url":repo.attrib["url"]}]
             else:issues.append("NuGet archive absent from local cache: "+name)
             component(name,version,**extra)
-    component("CPython",sys.version.split()[0],properties=[prop("charli:source","Astral python-build-standalone 20261124"),prop("charli:archive-sha256","3e4a35e3c238e5090d36bf95c041d9052bc82d6e298cb912ba7f70f6c66cf81a")],licenses=[{"license":{"name":"Python Software Foundation License"}}])
+    component("CPython",sys.version.split()[0],properties=[prop("charli:source","Astral python-build-standalone 20261201"),prop("charli:archive-sha256","d43c7fd5ee3382cc92cdc4f7de18d075f9d8354565a7d47b2ca8d83ae0750e0d")],licenses=[{"license":{"name":"Python Software Foundation License"}}])
     component("OpenSSL",ssl.OPENSSL_VERSION.split()[1],licenses=[{"license":{"id":"Apache-2.0"}}],properties=[prop("charli:scope","Actual loaded library; native security gate remains open")])
     component("SQLite",sqlite3.sqlite_version,licenses=[{"license":{"name":"Public Domain"}}])
     import av
@@ -98,7 +98,7 @@ def main():
     align=json.loads((ROOT/"LocalAlignment"/"alignment-model-manifest.json").read_text(encoding="utf-8-sig"))
     for lang,e in align.items():
         component("optional CTC "+lang,e["sha256"][:12],"machine-learning-model",hashes=[{"alg":"SHA-256","content":e["sha256"]}],licenses=[{"license":{"id":"MIT" if lang=="en" else "CC-BY-NC-4.0"}}],properties=[prop("charli:source",e["url"]),prop("charli:scope","Pinned optional checkpoint")])
-    issues.extend(["Final self-contained Windows publish/installer package not inventoried by this run","PE version/provenance for transitive static and delayed native links remains open","OpenSSL 3.5.9 security gate remains open","PyAV FFmpeg build configuration/license and NVIDIA redistribution terms require final review","Optional vocal checkpoint and complete upstream model license review remain open"])
+    issues.extend(["Final self-contained Windows publish/installer package not inventoried by this run","PE version/provenance for transitive static and delayed native links remains open","OpenSSL 3.5.10 final package and applicability review remain open","PyAV FFmpeg build configuration/license and NVIDIA redistribution terms require final review","Optional vocal checkpoint and complete upstream model license review remain open"])
     bom={"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:"+str(uuid.uuid4()),"version":1,"metadata":{"timestamp":datetime.datetime.now(datetime.timezone.utc).isoformat(),"component":{"type":"application","name":"Charli Vision QA candidate","version":"12.3.0-rc.1"},"properties":[prop("charli:scope","QA inventory only; NOT FINAL RELEASE SBOM"),prop("charli:unresolved-count",len(issues))]},"components":components}
     (out/"qa-cyclonedx.json").write_text(json.dumps(bom,indent=2,ensure_ascii=False),encoding="utf-8")
     (out/"native-binaries.json").write_text(json.dumps(native,indent=2),encoding="utf-8")

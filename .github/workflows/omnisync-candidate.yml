@@ -27,6 +27,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python LocalAlignment/test_alignment_model_security.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python LocalAlignment/test_cuda_license.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python LocalAlignment/test_model_download_repair.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python LocalAlignment/test_ctc_unicode.py

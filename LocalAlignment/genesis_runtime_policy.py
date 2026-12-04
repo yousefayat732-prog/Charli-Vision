@@ -24,7 +24,7 @@ def verify_native_versions(sqlite_version, openssl_version):
         raise RuntimeError("GENESIS requires SQLite 3.54.1 from the approved Python build. Rebuild runtime in Settings.")
     # CPython exposes OpenSSL 3's numeric patch as the fourth tuple member.
     # The canonical loaded-library version string avoids that legacy encoding.
-    if openssl_version.split()[1:2] != ["3.5.9"]:
+    if openssl_version.split()[1:2] != ["3.5.10"]:
         raise RuntimeError("GENESIS native TLS build differs from the reviewed build. Rebuild runtime in Settings.")
 
 

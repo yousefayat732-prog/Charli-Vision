@@ -25,3 +25,16 @@ CHARLI VISION credits Better Lyrics for its public cache-first lyrics API. This 
 - Tatsächlicher Checkpoint: TorchAudio HDEMUCS_HIGH_MUSDB, `hdemucs_high_musdbhq_only.pt`, 334697255 Bytes, SHA-256 `85ce4420e0852344b816487b4c4bb821bd406376b93bf684b2b76aa56404c46a`. Originalquelle: https://download.pytorch.org/torchaudio/models/hdemucs_high_musdbhq_only.pt
 - Modellbeschreibung: https://docs.pytorch.org/audio/master/generated/torchaudio.pipelines.HDEMUCS_HIGH_MUSDB.html
 - Demucs-Quellcode: MIT (https://github.com/facebookresearch/demucs). Die dokumentierte Trainingsdatenquelle MUSDB18-HQ steht unter eingeschränkten Bedingungen (https://zenodo.org/records/3338373). Die Lizenz des Codes und die Bedingungen des Datensatzes sind getrennt von den Rechten an den konkreten Modellgewichten zu prüfen. Aus den hier verifizierten Quellen folgt keine abschließende Freigabe der Modellgewichte für öffentliche Weiterverteilung oder jede Nutzungsart. Kein Wechsel in den Stable-Kanal bis zur Klärung. Ein nachträglicher Download allein ist kein Lizenznachweis.
+
+## Windows-Verteilung und optionale Downloads
+
+- Der Windows-Installer liefert keine KI-Modellgewichte und keine separaten Python-, FFmpeg- oder NVIDIA-CUDA-Pakete mit. Die App bezieht die optionale Laufzeit und optionale Modelle getrennt aus ihren jeweiligen Quellen.
+- Optionale NVIDIA-Downloads: cuBLAS 12.6.4.1, cuDNN 9.4.0.58 und CUDA Runtime 12.6.77. Bei neuen Installationen der Zusatzbibliotheken werden die unveränderten Lizenztexte der drei Originalpakete unter GenesisCuda12/licenses aufbewahrt. Bestehende Installationen werden nicht automatisch ersetzt. Es gelten die NVIDIA-Bedingungen; dies ist keine Freigabe zur Weiterverteilung.
+- Das separat verfügbare TorchAudio-Modell HDEMUCS_HIGH_MUSDB ist nicht Teil des Installers. Aus der Lizenz des Programm-Codes folgt keine Freigabe des konkreten Checkpoints für die kommerzielle Nutzung oder Weitergabe.
+- CPU-Bibliotheken aus dem optionalen PyAV-Paket enthalten FFmpeg-Bibliotheken mit eigener Lizenz. Details zu FFmpeg und den Quellen: https://ffmpeg.org/legal.html und https://github.com/PyAV-Org/pyav-ffmpeg.
+
+Anbieterangaben:
+https://pypi.org/project/nvidia-cublas-cu12/12.6.4.1/
+https://pypi.org/project/nvidia-cudnn-cu12/9.4.0.58/
+https://pypi.org/project/nvidia-cuda-runtime-cu12/12.6.77/
+https://docs.pytorch.org/audio/master/generated/torchaudio.pipelines.HDEMUCS_HIGH_MUSDB.html

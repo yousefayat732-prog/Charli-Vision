@@ -18,9 +18,9 @@ internal static class GenesisRuntimeInstaller
     internal sealed class SynchronousProgress(Action<string> write) : IProgress<string> { public void Report(string value) => write(value); }
     private const string UvUrl="https://files.pythonhosted.org/packages/dd/ef/ceeabf3631117f7354787d9fb1ffe943899e59ed4b887a696ed547e47e76/uv-0.13.9-py3-none-win_amd64.whl";
     private const string UvSha="6a44b2ed8111d2f60d2b92627c5dccda3f7ed7570b18ce115e569cd68c28246b";
-    private const string PythonUrl="https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.11.18%2B20261124-x86_64-pc-windows-msvc-install_only.tar.gz";
-    private const string PythonSha="3e4a35e3c238e5090d36bf95c041d9052bc82d6e298cb912ba7f70f6c66cf81a";
-    private const long PythonArchiveSize=49096635;
+    private const string PythonUrl="https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.11.18%2B20261201-x86_64-pc-windows-msvc-install_only.tar.gz";
+    private const string PythonSha="d43c7fd5ee3382cc92cdc4f7de18d075f9d8354565a7d47b2ca8d83ae0750e0d";
+    private const long PythonArchiveSize=49086960;
     private static async Task<string> InstallPinnedPythonAsync(string root,CancellationToken token)
     {
         string archive=Path.Combine(root,"python.tar.gz");
@@ -137,9 +137,9 @@ internal static class GenesisRuntimeInstaller
             entry.ExtractToFile(uv);
         }
         File.Delete(wheel);
-        progress?.Report("15%: Install hash-pinned Python build 20261124");
+        progress?.Report("15%: Install hash-pinned Python build 20261201");
         string basePython=await InstallPinnedPythonAsync(root,token);
-        await Execute(basePython,new[]{"-I","-B","-c","import sys,sqlite3,ssl; assert sys.version_info[:3]==(3,11,18) and sqlite3.sqlite_version_info==(3,54,1) and ssl.OPENSSL_VERSION.split()[1:2]==['3.5.9']; print('NATIVE_BUILD_OK')"},root,progress,token);
+        await Execute(basePython,new[]{"-I","-B","-c","import sys,sqlite3,ssl; assert sys.version_info[:3]==(3,11,18) and sqlite3.sqlite_version_info==(3,54,1) and ssl.OPENSSL_VERSION.split()[1:2]==['3.5.10']; print('NATIVE_BUILD_OK')"},root,progress,token);
         string venv=Path.Combine(root,"venv");
         await Execute(uv,new[]{"venv","--python",basePython,"--no-python-downloads","--no-project",venv},root,progress,token);
         string python=Path.Combine(venv,"Scripts","python.exe");
