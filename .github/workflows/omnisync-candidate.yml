@@ -49,6 +49,9 @@ jobs:
       - name: Verify isolated encrypted key recovery
         shell: pwsh
         run: ./tools/Test-ExistingKeyRecovery.ps1
+      - name: Verify offline delivery-manifest signing and tamper rejection
+        shell: pwsh
+        run: ./tools/Test-ReleaseDelivery.ps1
       - name: Isolated self tests and synthetic WPF QA
         shell: pwsh
         run: |
