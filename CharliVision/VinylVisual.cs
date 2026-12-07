@@ -94,7 +94,12 @@ public sealed class VinylVisual : FrameworkElement
 	private Pen _waveLines = PenFor(Colors.CornflowerBlue, 0.38);
 	private Pen _waveOutline = PenFor(Colors.DeepSkyBlue, 1.0);
 	private Pen _waveGlow = PenFor(Color.FromArgb(32, 0, 190, 255), 3.2);
-	private double _wavePhase;
+	private double _flowAngle;
+	private double _flowSpeed;
+	private double _wavePhase1;
+	private double _wavePhase2;
+	private double _midEnergy;
+	private double _highEnergy;
 	private double _waveAge = 1;
 	private StreamGeometry? _waveGeometry;
 	private StreamGeometry? _waveOutlineGeometry;
@@ -180,11 +185,17 @@ public sealed class VinylVisual : FrameworkElement
 		return 154.9 + 14.45 * Math.Pow(Math.Clamp(normalized, 0.0, 1.0), 0.83);
 	}
 
-	internal static double LiquidRadius(double angle, double audio, double phase)
+	internal static double LiquidRadius(double angle, double audio, double phase1, double phase2, double bass, double mids, double highs)
 	{
-		double shape = .5 + .24 * Math.Sin(5 * angle + .45 + phase) + .17 * Math.Sin(7 * angle + 1.25 - phase) + .09 * Math.Sin(3 * angle - .7);
+		double shape = .5 + (.20 + .08 * bass) * Math.Sin(5 * angle + .45 + phase1)
+			+ (.13 + .07 * mids) * Math.Sin(7 * angle + 1.25 - phase2)
+			+ .09 * Math.Sin(3 * angle - .7 + phase2)
+			+ .035 * highs * Math.Sin(11 * angle + phase1);
 		return Math.Clamp(110 + 23 * shape + 17 * Math.Clamp(audio, 0, 1), 108, 150);
 	}
+
+	internal double FlowDegrees => _flowAngle * 180.0 / Math.PI;
+	internal double FlowSpeedDegrees => _flowSpeed * 180.0 / Math.PI;
 
 	internal static (double X, double Y) SpectrumPoint(int bar, double normalized)
 	{
@@ -488,7 +499,21 @@ public sealed class VinylVisual : FrameworkElement
 		}
 		num11 = (_playing ? Math.Clamp(num11 / 12.0, 0.0, 1.0) : 0.0);
 		_bassEnergy += (num11 - _bassEnergy) * (1.0 - Math.Exp((0.0 - dt) / ((_bassEnergy < num11) ? 0.08 : 0.19)));
-		_wavePhase = (_wavePhase + dt * 0.34 * Math.Clamp(_bassEnergy * 3.0, 0.0, 1.0)) % (Math.PI * 2.0);
+		double mids = 0, highs = 0;
+		for (int i = 12; i < 56; i++) mids += _display[i];
+		for (int i = 56; i < Bars; i++) highs += _display[i];
+		mids /= 44; highs /= Bars - 56;
+		double energyAlpha = 1.0 - Math.Exp(-dt / .35);
+		_midEnergy += (mids - _midEnergy) * energyAlpha;
+		_highEnergy += (highs - _highEnergy) * energyAlpha;
+		double energy = Math.Clamp(_bassEnergy * .5 + _midEnergy * .35 + _highEnergy * .15, 0, 1);
+		// FFT energy drives a smoothed flow rate; this is not an inferred BPM.
+		double targetFlow = _playing && energy > .004 ? (3.0 + 27.0 * Math.Sqrt(energy)) * Math.PI / 180.0 : 0.0;
+		_flowSpeed += (targetFlow - _flowSpeed) * (1.0 - Math.Exp(-dt / (targetFlow > _flowSpeed ? .65 : 1.1)));
+		_flowAngle = (_flowAngle + _flowSpeed * dt) % (2 * Math.PI);
+		double motion = Math.Clamp(_flowSpeed / (12 * Math.PI / 180.0), 0, 2);
+		_wavePhase1 = (_wavePhase1 + dt * (.20 + .30 * _midEnergy) * motion) % (2 * Math.PI);
+		_wavePhase2 = (_wavePhase2 + dt * (.11 + .22 * _bassEnergy) * motion) % (2 * Math.PI);
 		if (_coverFade >= 1.0)
 		{
 			_previousCover = null;
@@ -638,13 +663,13 @@ public sealed class VinylVisual : FrameworkElement
 		for (int i = 0; i < WaveSamples; i++)
 		{
 			double a = Math.PI * 2.0 * i / WaveSamples;
-			double band = (double)i * Bars / WaveSamples;
+			double band = ((double)i / WaveSamples - _flowAngle / (2 * Math.PI) + 1.0) % 1.0 * Bars;
 			int b = (int)band;
 			double f = band - b;
 			double x = _display[(b + Bars - 1) % Bars] * .18 + _display[b] * .64 + _display[(b + 1) % Bars] * .18;
 			double y = _display[b] * .18 + _display[(b + 1) % Bars] * .64 + _display[(b + 2) % Bars] * .18;
 			double audio = x + (y - x) * f;
-			_waveRadius[i] = LiquidRadius(a, audio, _wavePhase);
+			_waveRadius[i] = LiquidRadius(a - _flowAngle, audio, _wavePhase1, _wavePhase2, _bassEnergy, _midEnergy, _highEnergy);
 		}
 		int lines = _quality == VinylQuality.Cinematic ? 144 : (_quality == VinylQuality.UltraLight ? 60 : 90);
 		var geometry = new StreamGeometry();
@@ -654,7 +679,7 @@ public sealed class VinylVisual : FrameworkElement
 			{
 				int i = line * WaveSamples / lines;
 				double c = _waveCos[i], s = _waveSin[i], r = _waveRadius[i];
-				double tangent = 4.0 + 8.0 * Math.Sin(line * Math.PI * 2.0 / lines * 3.0 + _wavePhase);
+				double tangent = 4.0 + 8.0 * Math.Sin((line * Math.PI * 2.0 / lines - _flowAngle) * 3.0 + _wavePhase2);
 				double inner = 84.2;
 				context.BeginFigure(new Point(inner * c, inner * s), false, false);
 				context.BezierTo(new Point((inner + (r-inner)*.35)*c - tangent*s, (inner + (r-inner)*.35)*s + tangent*c),

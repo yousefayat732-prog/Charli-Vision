@@ -1301,12 +1301,36 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			for (int i = 0; i < 144; i++)
 			{
 				double a = i * Math.PI * 2 / 144;
-				double quiet = VinylVisual.LiquidRadius(a, 0, .7);
-				double loud = VinylVisual.LiquidRadius(a, 1, .7);
+				double quiet = VinylVisual.LiquidRadius(a, 0, .7, .3, .2, .2, .2);
+				double loud = VinylVisual.LiquidRadius(a, 1, .7, .3, .2, .2, .2);
 				if (quiet < 108 || loud > 150 || loud <= quiet) return false;
 			}
-			return Math.Abs(VinylVisual.LiquidRadius(0, .5, .7) - VinylVisual.LiquidRadius(2 * Math.PI, .5, .7)) < 1e-9 &&
-				Math.Abs(VinylVisual.LiquidRadius(1.2, .5, 0) - VinylVisual.LiquidRadius(1.2, .5, 2 * Math.PI)) < 1e-9;
+			return Math.Abs(VinylVisual.LiquidRadius(0, .5, .7, .3, .2, .2, .2) - VinylVisual.LiquidRadius(2 * Math.PI, .5, .7, .3, .2, .2, .2)) < 1e-9 &&
+				Math.Abs(VinylVisual.LiquidRadius(1.2, .5, 0, .3, .2, .2, .2) - VinylVisual.LiquidRadius(1.2, .5, 2 * Math.PI, .3, .2, .2, .2)) < 1e-9;
+		});
+		Check("Liquid flow follows actual audio energy and eases down on pause", () =>
+		{
+			var quiet = new VinylVisual();
+			var loud = new VinylVisual();
+			quiet.SetTrack(true, null, false); loud.SetTrack(true, null, false);
+			var silence = new float[92]; var music = Enumerable.Repeat(.7f, 92).ToArray();
+			for (int i = 0; i < 180; i++) { quiet.Tick(1.0/60, silence); loud.Tick(1.0/60, music); }
+			double running = loud.FlowSpeedDegrees;
+			if (quiet.FlowSpeedDegrees != 0 || running <= 3 || loud.FlowDegrees <= 1) return false;
+			loud.SetTrack(false, null, false);
+			for (int i = 0; i < 300; i++) loud.Tick(1.0/60, null);
+			return loud.FlowSpeedDegrees < running * .03;
+		});
+		Check("Liquid flow changes phase and responds differently to music levels", () =>
+		{
+			var low = new VinylVisual(); var high = new VinylVisual();
+			low.SetTrack(true, null, false); high.SetTrack(true, null, false);
+			var soft = Enumerable.Repeat(.04f, 92).ToArray(); var strong = Enumerable.Repeat(.8f, 92).ToArray();
+			for (int i = 0; i < 180; i++) { low.Tick(1.0/60, soft); high.Tick(1.0/60, strong); }
+			if (high.FlowSpeedDegrees <= low.FlowSpeedDegrees || high.FlowDegrees <= low.FlowDegrees) return false;
+			double first = VinylVisual.LiquidRadius(.8, .2, 0, 0, .3, .3, .2);
+			double later = VinylVisual.LiquidRadius(.8 - .2, .2, .4, .15, .3, .3, .2);
+			return Math.Abs(first - later) > .05;
 		});
 		Check("Vinyl rotation is time-based and slows on pause", () =>
 		{
