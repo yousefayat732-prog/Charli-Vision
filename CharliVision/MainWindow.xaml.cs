@@ -2168,7 +2168,9 @@ public partial class MainWindow : Window, IComponentConnector
 	internal LiveAcceptanceSample CaptureLiveAcceptanceSample()
     {
         var sample=_framePacing.GetSample();
-        return new LiveAcceptanceSample(_playing,IsVisible && IsActive && WindowState!=WindowState.Minimized,
+        // The overlay deliberately does not take keyboard focus. Focus is not a
+        // reliable visibility test while a user works in Spotify or another app.
+        return new LiveAcceptanceSample(_playing,IsVisible && WindowState!=WindowState.Minimized,
             _media.Clock.Valid,LyricsRendererVisible,_songKey,_lyricResult.Quality,
             _media.Clock.LastErrorMs,sample.P95Ms,sample.P99Ms,sample.Samples,_measuredWorkMs,_lyricsPipelineState,_lyricResult.Source,_lyricsService.LastProviderAttempts);
     }

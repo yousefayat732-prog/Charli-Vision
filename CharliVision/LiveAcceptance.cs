@@ -48,7 +48,7 @@ internal static class LiveAcceptance
                 Samples=sampleCount, ValidClockSamples=clockValid, SynchronizedSeconds=synced,
                 LyricsVisibleSeconds=lyrics, WorstSampleP95Ms=worstP95,WorstSampleP99Ms=worstP99,
                 InitialRamBytes=startRam,MaxRamBytes=maxRam,CpuSeconds=(current.TotalProcessorTime-startCpu).TotalSeconds,
-                Measurement="WPF render callbacks; active, open and not minimized window (may be occluded); no audio recording or song titles; no independent lyric verification."
+                Measurement="WPF render callbacks; visible, not minimized window (may be occluded); no audio recording or song titles; no independent lyric verification."
             },new JsonSerializerOptions{WriteIndented=true}));
             File.Move(temp,report,true);
         }
