@@ -90,7 +90,7 @@ public sealed class VinylVisual : FrameworkElement
 	private readonly double[] _waveCos = new double[WaveSamples];
 	private readonly double[] _waveSin = new double[WaveSamples];
 	private readonly double[] _waveRadius = new double[WaveSamples];
-	private Pen _waveLines = PenFor(Colors.CornflowerBlue, 0.38);
+	private Brush _waveFill = Brushes.Transparent;
 	private Pen _waveOutline = PenFor(Colors.DeepSkyBlue, 1.0);
 	private Pen _waveGlow = PenFor(Color.FromArgb(32, 0, 190, 255), 3.2);
 	private double _flowAngle;
@@ -545,10 +545,9 @@ public sealed class VinylVisual : FrameworkElement
 	{
 		Color accent = p.Accent;
 		Color wave = AlbumPalette.Mix(accent, p.Highlight, 0.24);
-		var flowBrush = new LinearGradientBrush(Color.FromArgb(90, accent.R, accent.G, accent.B), Color.FromArgb(100, p.Secondary.R, p.Secondary.G, p.Secondary.B), new Point(0, 0), new Point(1, 1));
+		var flowBrush = new LinearGradientBrush(Color.FromArgb(24, accent.R, accent.G, accent.B), Color.FromArgb(42, p.Secondary.R, p.Secondary.G, p.Secondary.B), new Point(0, 0), new Point(1, 1));
 		flowBrush.Freeze();
-		_waveLines = new Pen(flowBrush, 0.32);
-		_waveLines.Freeze();
+		_waveFill = flowBrush;
 		_waveOutline = PenFor(Color.FromArgb(225, wave.R, wave.G, wave.B), 1.0);
 		_waveGlow = PenFor(Color.FromArgb(28, accent.R, accent.G, accent.B), 4.0);
 		Color color2 = AlbumPalette.Mix(Color.FromRgb(14, 15, 20), accent, 0.09);
@@ -675,28 +674,17 @@ public sealed class VinylVisual : FrameworkElement
 			double audio = x + (y - x) * f;
 			_waveRadius[i] = LiquidRadius(a - _flowAngle, audio, _wavePhase1, _wavePhase2, _bassEnergy, _midEnergy, _highEnergy);
 		}
-		int lines = _quality == VinylQuality.Cinematic ? 144 : (_quality == VinylQuality.UltraLight ? 60 : 90);
-		var geometry = new StreamGeometry();
+		// A single translucent annulus links the disc and the contour without
+		// radial spokes. EvenOdd keeps the inner disc itself untouched.
+		var geometry = new StreamGeometry { FillRule = FillRule.EvenOdd };
 		using (var context = geometry.Open())
 		{
-			for (int line = 0; line < lines; line++)
-			{
-				double index = (double)line * WaveSamples / lines;
-				int i = (int)index;
-				double fraction = index - i;
-				double angle = line * Math.PI * 2.0 / lines - Math.PI / 2.0;
-				double c = Math.Cos(angle), s = Math.Sin(angle);
-				double r = _waveRadius[i] + (_waveRadius[(i + 1) % WaveSamples] - _waveRadius[i]) * fraction;
-				double inner = 108.6;
-				// Narrow portions cannot support the same sideways bend as wide
-				// lobes; limit the control points to avoid visible folds or loops.
-				double bendLimit = Math.Min(6.0, Math.Max(0.0, r - inner) * .30);
-				double tangent = bendLimit * Math.Sin((line * Math.PI * 2.0 / lines - _flowAngle) * 3.0 + _wavePhase2);
-				context.BeginFigure(new Point(inner * c, inner * s), false, false);
-				context.BezierTo(new Point((inner + (r-inner)*.35)*c - tangent*s, (inner + (r-inner)*.35)*s + tangent*c),
-					new Point((inner + (r-inner)*.75)*c - tangent*.6*s, (inner + (r-inner)*.75)*s + tangent*.6*c),
-					new Point(r*c, r*s), true, false);
-			}
+			context.BeginFigure(new Point(_waveRadius[0] * _waveCos[0], _waveRadius[0] * _waveSin[0]), true, true);
+			for (int i = 1; i < WaveSamples; i++) context.LineTo(new Point(_waveRadius[i] * _waveCos[i], _waveRadius[i] * _waveSin[i]), true, false);
+			const double inner = 108.6;
+			context.BeginFigure(new Point(inner, 0), true, true);
+			context.ArcTo(new Point(-inner, 0), new Size(inner, inner), 0, false, SweepDirection.Clockwise, true, false);
+			context.ArcTo(new Point(inner, 0), new Size(inner, inner), 0, false, SweepDirection.Clockwise, true, false);
 		}
 		geometry.Freeze();
 		_waveGeometry = geometry;
@@ -719,7 +707,7 @@ public sealed class VinylVisual : FrameworkElement
 
 	private void DrawCachedWave(DrawingContext dc)
 	{
-		dc.DrawGeometry(null, _waveLines, _waveGeometry);
+		dc.DrawGeometry(_waveFill, null, _waveGeometry);
 		if (_quality != VinylQuality.UltraLight) dc.DrawGeometry(null, _waveGlow, _waveOutlineGeometry);
 		dc.DrawGeometry(null, _waveOutline, _waveOutlineGeometry);
 	}
