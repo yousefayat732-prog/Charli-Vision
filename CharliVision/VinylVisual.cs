@@ -85,7 +85,7 @@ public sealed class VinylVisual : FrameworkElement
 	private readonly RotateTransform _rotateRecord = new RotateTransform();
 
 	// The artwork and grooves share one rotation and one centre.
-	private readonly ScaleTransform _recordScale = new ScaleTransform(0.605, 0.605);
+	private readonly ScaleTransform _recordScale = new ScaleTransform(0.70, 0.70);
 	private const int WaveSamples = 144;
 	private readonly double[] _waveCos = new double[WaveSamples];
 	private readonly double[] _waveSin = new double[WaveSamples];
@@ -678,7 +678,7 @@ public sealed class VinylVisual : FrameworkElement
 				int i = line * WaveSamples / lines;
 				double c = _waveCos[i], s = _waveSin[i], r = _waveRadius[i];
 				double tangent = 4.0 + 8.0 * Math.Sin((line * Math.PI * 2.0 / lines - _flowAngle) * 3.0 + _wavePhase2);
-				double inner = 84.2;
+				double inner = 97.6;
 				context.BeginFigure(new Point(inner * c, inner * s), false, false);
 				context.BezierTo(new Point((inner + (r-inner)*.35)*c - tangent*s, (inner + (r-inner)*.35)*s + tangent*c),
 					new Point((inner + (r-inner)*.75)*c - tangent*.6*s, (inner + (r-inner)*.75)*s + tangent*.6*c),
