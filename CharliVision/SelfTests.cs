@@ -1308,6 +1308,34 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			return Math.Abs(VinylVisual.LiquidRadius(0, .5, .7, .3, .2, .2, .2) - VinylVisual.LiquidRadius(2 * Math.PI, .5, .7, .3, .2, .2, .2)) < 1e-9 &&
 				Math.Abs(VinylVisual.LiquidRadius(1.2, .5, 0, .3, .2, .2, .2) - VinylVisual.LiquidRadius(1.2, .5, 2 * Math.PI, .3, .2, .2, .2)) < 1e-9;
 		});
+		Check("Spectrum spatial smoothing preserves silence, local peaks and the circular seam", () =>
+		{
+			var bands = new float[92];
+			if (VinylVisual.SmoothSpectrumBand(bands, 0) != 0) return false;
+			bands[0] = 1;
+			double center = VinylVisual.SmoothSpectrumBand(bands, 0);
+			double left = VinylVisual.SmoothSpectrumBand(bands, 91);
+			double right = VinylVisual.SmoothSpectrumBand(bands, 1);
+			double distant = VinylVisual.SmoothSpectrumBand(bands, 4);
+			return center > left && left > 0 && Math.Abs(left-right) < 1e-9 && distant == 0;
+		});
+		Check("Real FFT pipeline separates synthetic bass, mid and treble and decays in silence", () =>
+		{
+			int Peak(double hz)
+			{
+				using var engine = new AudioEngine();
+				var samples = new float[2048 * 8];
+				for (int i = 0; i < samples.Length; i++) samples[i] = (float)(.45 * Math.Sin(2 * Math.PI * hz * i / 48000));
+				engine.ProcessMonoSamplesForTest(samples, 48000);
+				var spectrum = engine.Snapshot();
+				if (spectrum.Max() < .05f) return -1;
+				int peak = Array.IndexOf(spectrum, spectrum.Max());
+				engine.ProcessMonoSamplesForTest(new float[2048 * 64], 48000);
+				return engine.Snapshot().Max() < .001f ? peak : -1;
+			}
+			int bass = Peak(100), mid = Peak(1000), high = Peak(8000);
+			return bass >= 0 && bass < mid && mid < high && high < 92;
+		});
 		Check("Liquid flow follows actual audio energy and eases down on pause", () =>
 		{
 			var quiet = new VinylVisual();

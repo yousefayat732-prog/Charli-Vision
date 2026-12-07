@@ -471,6 +471,9 @@ public sealed class VinylVisual : FrameworkElement
 			UpdateResources(AlbumPalette.Lerp(_from, _target, (double)num6 / 24.0));
 		}
 		_audio = levels != null && levels.Length == 92 ? levels : null;
+		double smooth = Math.Clamp(SmoothingFactor, 0.5, 2.5);
+		double attack = 1.0 - Math.Exp(-dt / (.036 * smooth));
+		double release = 1.0 - Math.Exp(-dt / (.165 * smooth));
 		for (int i = 0; i < 92; i++)
 		{
 			double num7 = 0.0;
@@ -484,8 +487,7 @@ public sealed class VinylVisual : FrameworkElement
 				}
 			}
 			double num9 = _display[i];
-			double num10 = ((num7 > num9) ? 0.036 : 0.165) * Math.Clamp(SmoothingFactor, 0.5, 2.5);
-			_display[i] = (float)(num9 + (num7 - num9) * (1.0 - Math.Exp((0.0 - dt) / num10)));
+			_display[i] = (float)(num9 + (num7 - num9) * (num7 > num9 ? attack : release));
 			if ((double)_display[i] < 0.0003)
 			{
 				_display[i] = 0f;
@@ -526,7 +528,7 @@ public sealed class VinylVisual : FrameworkElement
 
 	private bool AnySpectrum()
 	{
-		for (int i = 0; i < 92; i += 4)
+		for (int i = 0; i < 92; i++)
 		{
 			if ((double)_display[i] > 0.003)
 			{
@@ -649,7 +651,8 @@ public sealed class VinylVisual : FrameworkElement
 	{
 		// Reuse frozen geometry between audio updates while the disc keeps the
 		// full render cadence. This avoids rebuilding hundreds of curves per frame.
-		if (_waveGeometry != null && _waveOutlineGeometry != null && _waveAge < 1.0 / 30.0)
+		if (_waveGeometry != null && _waveOutlineGeometry != null &&
+			(_waveAge < 1.0 / 30.0 || (_waveAge < 1.0 && _flowSpeed < .00005 && !AnySpectrum())))
 		{
 			DrawCachedWave(dc);
 			return;
@@ -664,8 +667,8 @@ public sealed class VinylVisual : FrameworkElement
 			double band = ((double)i / WaveSamples - _flowAngle / (2 * Math.PI) + 1.0) % 1.0 * Bars;
 			int b = (int)band;
 			double f = band - b;
-			double x = _display[(b + Bars - 1) % Bars] * .18 + _display[b] * .64 + _display[(b + 1) % Bars] * .18;
-			double y = _display[b] * .18 + _display[(b + 1) % Bars] * .64 + _display[(b + 2) % Bars] * .18;
+			double x = SmoothSpectrumBand(_display, b);
+			double y = SmoothSpectrumBand(_display, (b + 1) % Bars);
 			double audio = x + (y - x) * f;
 			_waveRadius[i] = LiquidRadius(a - _flowAngle, audio, _wavePhase1, _wavePhase2, _bassEnergy, _midEnergy, _highEnergy);
 		}
@@ -675,8 +678,12 @@ public sealed class VinylVisual : FrameworkElement
 		{
 			for (int line = 0; line < lines; line++)
 			{
-				int i = line * WaveSamples / lines;
-				double c = _waveCos[i], s = _waveSin[i], r = _waveRadius[i];
+				double index = (double)line * WaveSamples / lines;
+				int i = (int)index;
+				double fraction = index - i;
+				double angle = line * Math.PI * 2.0 / lines - Math.PI / 2.0;
+				double c = Math.Cos(angle), s = Math.Sin(angle);
+				double r = _waveRadius[i] + (_waveRadius[(i + 1) % WaveSamples] - _waveRadius[i]) * fraction;
 				double tangent = 4.0 + 8.0 * Math.Sin((line * Math.PI * 2.0 / lines - _flowAngle) * 3.0 + _wavePhase2);
 				double inner = 108.6;
 				context.BeginFigure(new Point(inner * c, inner * s), false, false);
@@ -696,6 +703,12 @@ public sealed class VinylVisual : FrameworkElement
 		outline.Freeze();
 		_waveOutlineGeometry = outline;
 		DrawCachedWave(dc);
+	}
+
+	internal static double SmoothSpectrumBand(float[] bands, int index)
+	{
+		return bands[(index + Bars - 2) % Bars] * .06 + bands[(index + Bars - 1) % Bars] * .24 +
+			bands[index] * .40 + bands[(index + 1) % Bars] * .24 + bands[(index + 2) % Bars] * .06;
 	}
 
 	private void DrawCachedWave(DrawingContext dc)

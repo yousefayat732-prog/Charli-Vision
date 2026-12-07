@@ -160,13 +160,31 @@ public sealed class AudioEngine : IDisposable
 			{
 				num2 = 0f;
 			}
-			num2 = Math.Clamp(num2,-1f,1f);
+			ProcessMonoSample(num2);
+		}
+	}
+
+	// The loopback callback and isolated signal tests share the same FFT path.
+	internal void ProcessMonoSamplesForTest(float[] samples, int sampleRate)
+	{
+		if (Running) throw new InvalidOperationException("Synthetic samples require an inactive capture.");
+		lock (_captureGate)
+		{
+			_sampleRate = sampleRate;
+			UpdateBins();
+			foreach (float sample in samples) ProcessMonoSample(sample);
+		}
+	}
+
+	private void ProcessMonoSample(float num2)
+	{
+			num2 = float.IsFinite(num2) ? Math.Clamp(num2,-1f,1f) : 0f;
             _sumSquares += num2 * num2;
 			_input[_position].X = num2 * _window[_position];
 			_input[_position].Y = 0f;
 			if (++_position != 2048)
 			{
-				continue;
+				return;
 			}
 			_position = 0;
 			double num5 = Math.Sqrt(_sumSquares / 2048.0);
@@ -180,7 +198,7 @@ public sealed class AudioEngine : IDisposable
 				{
 					for(int band=0;band<BandCount;band++) _levels[band]=SmoothBand(_levels[band],0,frameSeconds);
 				}
-				continue;
+				return;
 			}
 			FastFourierTransform.FFT(forward: true, 11, _input);
             for(int bin=1; bin<1024; bin++)
@@ -215,7 +233,6 @@ public sealed class AudioEngine : IDisposable
 					_levels[m] = SmoothBand(_levels[m], Math.Pow(x2, 0.85),frameSeconds);
 				}
 			}
-		}
 	}
 
 	public float[] Snapshot()
