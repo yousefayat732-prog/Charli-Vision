@@ -182,7 +182,7 @@ public sealed class VinylVisual : FrameworkElement
 
 	internal static double LiquidRadius(double angle, double audio, double phase)
 	{
-		double shape = .5 + .24 * Math.Sin(5 * angle + .45 + phase) + .17 * Math.Sin(7 * angle + 1.25 - phase * .6) + .09 * Math.Sin(3 * angle - .7);
+		double shape = .5 + .24 * Math.Sin(5 * angle + .45 + phase) + .17 * Math.Sin(7 * angle + 1.25 - phase) + .09 * Math.Sin(3 * angle - .7);
 		return Math.Clamp(110 + 23 * shape + 17 * Math.Clamp(audio, 0, 1), 108, 150);
 	}
 

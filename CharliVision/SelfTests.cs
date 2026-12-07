@@ -1305,7 +1305,8 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 				double loud = VinylVisual.LiquidRadius(a, 1, .7);
 				if (quiet < 108 || loud > 150 || loud <= quiet) return false;
 			}
-			return Math.Abs(VinylVisual.LiquidRadius(0, .5, .7) - VinylVisual.LiquidRadius(2 * Math.PI, .5, .7)) < 1e-9;
+			return Math.Abs(VinylVisual.LiquidRadius(0, .5, .7) - VinylVisual.LiquidRadius(2 * Math.PI, .5, .7)) < 1e-9 &&
+				Math.Abs(VinylVisual.LiquidRadius(1.2, .5, 0) - VinylVisual.LiquidRadius(1.2, .5, 2 * Math.PI)) < 1e-9;
 		});
 		Check("Vinyl rotation is time-based and slows on pause", () =>
 		{
