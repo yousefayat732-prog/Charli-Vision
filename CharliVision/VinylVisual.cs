@@ -684,8 +684,11 @@ public sealed class VinylVisual : FrameworkElement
 				double angle = line * Math.PI * 2.0 / lines - Math.PI / 2.0;
 				double c = Math.Cos(angle), s = Math.Sin(angle);
 				double r = _waveRadius[i] + (_waveRadius[(i + 1) % WaveSamples] - _waveRadius[i]) * fraction;
-				double tangent = 4.0 + 8.0 * Math.Sin((line * Math.PI * 2.0 / lines - _flowAngle) * 3.0 + _wavePhase2);
 				double inner = 108.6;
+				// Narrow portions cannot support the same sideways bend as wide
+				// lobes; limit the control points to avoid visible folds or loops.
+				double bendLimit = Math.Min(6.0, Math.Max(0.0, r - inner) * .30);
+				double tangent = bendLimit * Math.Sin((line * Math.PI * 2.0 / lines - _flowAngle) * 3.0 + _wavePhase2);
 				context.BeginFigure(new Point(inner * c, inner * s), false, false);
 				context.BezierTo(new Point((inner + (r-inner)*.35)*c - tangent*s, (inner + (r-inner)*.35)*s + tangent*c),
 					new Point((inner + (r-inner)*.75)*c - tangent*.6*s, (inner + (r-inner)*.75)*s + tangent*.6*c),
