@@ -79,7 +79,6 @@ public sealed class VinylVisual : FrameworkElement
 
 	private Pen _innerSheen = PenFor(Colors.Gray, 1.0);
 
-	private Pen _spectrumGuide = PenFor(Colors.Transparent, 1.0);
 
 	private readonly Geometry _coverClip = new EllipseGeometry(new Point(0.0, 0.0), 63.1, 63.1);
 
@@ -562,7 +561,6 @@ public sealed class VinylVisual : FrameworkElement
 		_ambientHalo = Radial(new GradientStop(Color.FromArgb(0, accent.R, accent.G, accent.B), 0.0), new GradientStop(Color.FromArgb(0, accent.R, accent.G, accent.B), 0.78), new GradientStop(Color.FromArgb(19, accent.R, accent.G, accent.B), 0.96), new GradientStop(Color.FromArgb(0, accent.R, accent.G, accent.B), 1.0));
 		_outerEdge = PenFor(Color.FromArgb(113, accent.R, accent.G, accent.B), 0.85);
 		_innerSheen = PenFor(Color.FromArgb(58, p.Highlight.R, p.Highlight.G, p.Highlight.B), 0.7);
-		_spectrumGuide = PenFor(Color.FromArgb(67, accent.R, accent.G, accent.B), 0.92);
 		_labelShadow = PenFor(Color.FromArgb(155, 0, 0, 4), 5.3);
 		_labelEdge = PenFor(Color.FromArgb(131, p.Highlight.R, p.Highlight.G, p.Highlight.B), 0.9);
 		_arcLight = new LinearGradientBrush(new GradientStopCollection
@@ -705,7 +703,6 @@ public sealed class VinylVisual : FrameworkElement
 		dc.DrawGeometry(null, _waveLines, _waveGeometry);
 		if (_quality != VinylQuality.UltraLight) dc.DrawGeometry(null, _waveGlow, _waveOutlineGeometry);
 		dc.DrawGeometry(null, _waveOutline, _waveOutlineGeometry);
-		dc.DrawEllipse(null, _spectrumGuide, new Point(0, 0), 157.5, 157.5);
 	}
 
 	private void DrawCover(DrawingContext dc, BitmapSource? texture, double opacity)
