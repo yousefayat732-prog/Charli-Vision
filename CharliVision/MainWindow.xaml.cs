@@ -131,7 +131,6 @@ public partial class MainWindow : Window, IComponentConnector
     private readonly CancellationTokenSource _dailyBackupCancellation = new();
     private int _dailyBackupRunning;
     private readonly FramePacingScheduler _decorationScheduler = new();
-    private double _lastDecorationTime;
     private double _monitorHz = 60;
     private bool _fullscreenActive;
     private double _measuredWorkMs;
@@ -1355,7 +1354,6 @@ public partial class MainWindow : Window, IComponentConnector
 	{
 		_frameScheduler.Reset();
 		_lastTime = _clock.Elapsed.TotalSeconds;
-        _lastDecorationTime = _lastTime;
         _decorationScheduler.Reset();
         _framePacing.Reset();
 		if (!_renderSubscribed)
@@ -1420,11 +1418,10 @@ public partial class MainWindow : Window, IComponentConnector
         TickChromatic(totalSeconds);
 		double dt = Math.Max(0.0, totalSeconds - _lastTime);
 		_lastTime = totalSeconds;
+		if (dt > 0.25) dt = 0.0; // Reset the animation clock after sleep or a hidden-window stall.
 		float[]? array = _audio.Available && _playing ? _audioFrameLevels : null;
         if (_decorationScheduler.ShouldUpdate(totalSeconds, plan.DecorationMs))
         {
-            double decorationDt = _lastDecorationTime > 0 ? Math.Max(0, totalSeconds - _lastDecorationTime) : dt;
-            _lastDecorationTime = totalSeconds;
             if (_audio.Available && _playing)
 		{
 			_audio.SnapshotInto(_audioFrameLevels);
@@ -1435,7 +1432,6 @@ public partial class MainWindow : Window, IComponentConnector
 			}
 			Vinyl.TargetRotationRpm = ComputeVinylRpm();
 		}
-		Vinyl.Tick(decorationDt, array);
 		if (_forceThemeRefresh)
 		{
 			ApplyTheme();
@@ -1456,6 +1452,9 @@ public partial class MainWindow : Window, IComponentConnector
 			}
 		}
         }
+		// Rotation follows the main render cadence even when decorative work is
+		// throttled; the latest audio snapshot remains safe to reuse between updates.
+		Vinyl.Tick(dt, array);
         if (_forceThemeRefresh) ApplyTheme();
         UpdatePlainReader(dt);
 		UpdateLyrics();

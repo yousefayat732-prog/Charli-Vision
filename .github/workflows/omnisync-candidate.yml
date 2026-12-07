@@ -1,7 +1,7 @@
 name: OMNISYNC candidate validation and packaging
 on:
   push:
-    branches: [feature/v12.1-project-omnisync, feature/v12.2-finality-work, feature/v12.3-absolute-finality, feature/v12.3-model-security]
+    branches: [feature/v12.1-project-omnisync, feature/v12.2-finality-work, feature/v12.3-absolute-finality, feature/v12.3-model-security, feature/liquid-cinema]
   workflow_dispatch:
 permissions:
   contents: read

@@ -15,19 +15,7 @@ public sealed class VinylVisual : FrameworkElement
 
 	private const double RecordRadius = 139.0;
 
-	private const double SpectrumRadius = 151.5;
-
-	private const double SpectrumMaximumGlowRadius = 4.65;
-
 	private readonly float[] _display = new float[92];
-
-	private readonly double[] _cos = new double[92];
-
-	private readonly double[] _sin = new double[92];
-
-	private readonly Pen[] _corePens = new Pen[16];
-
-	private readonly Pen[] _glowPens = new Pen[16];
 
 	private readonly Pen _centerNeedle = PenFor(Color.FromArgb(112, 220, 224, 228), 0.55);
 
@@ -97,7 +85,19 @@ public sealed class VinylVisual : FrameworkElement
 
 	private readonly RotateTransform _rotateRecord = new RotateTransform();
 
-	private readonly RotateTransform _rotateCover = new RotateTransform();
+	// The artwork and grooves share one rotation and one centre.
+	private readonly ScaleTransform _recordScale = new ScaleTransform(0.605, 0.605);
+	private const int WaveSamples = 144;
+	private readonly double[] _waveCos = new double[WaveSamples];
+	private readonly double[] _waveSin = new double[WaveSamples];
+	private readonly double[] _waveRadius = new double[WaveSamples];
+	private Pen _waveLines = PenFor(Colors.CornflowerBlue, 0.38);
+	private Pen _waveOutline = PenFor(Colors.DeepSkyBlue, 1.0);
+	private Pen _waveGlow = PenFor(Color.FromArgb(32, 0, 190, 255), 3.2);
+	private double _wavePhase;
+	private double _waveAge = 1;
+	private StreamGeometry? _waveGeometry;
+	private StreamGeometry? _waveOutlineGeometry;
 
 	private readonly TranslateTransform _centerShift = new TranslateTransform();
 
@@ -180,6 +180,12 @@ public sealed class VinylVisual : FrameworkElement
 		return 154.9 + 14.45 * Math.Pow(Math.Clamp(normalized, 0.0, 1.0), 0.83);
 	}
 
+	internal static double LiquidRadius(double angle, double audio, double phase)
+	{
+		double shape = .5 + .24 * Math.Sin(5 * angle + .45 + phase) + .17 * Math.Sin(7 * angle + 1.25 - phase * .6) + .09 * Math.Sin(3 * angle - .7);
+		return Math.Clamp(110 + 23 * shape + 17 * Math.Clamp(audio, 0, 1), 108, 150);
+	}
+
 	internal static (double X, double Y) SpectrumPoint(int bar, double normalized)
 	{
 		double num = Math.PI * 2.0 * (double)bar / 92.0 - Math.PI / 2.0;
@@ -198,11 +204,11 @@ public sealed class VinylVisual : FrameworkElement
 
 	public VinylVisual()
 	{
-		for (int i = 0; i < 92; i++)
+		for (int i = 0; i < WaveSamples; i++)
 		{
-			double num = Math.PI * 2.0 * (double)i / 92.0 - Math.PI / 2.0;
-			_cos[i] = Math.Cos(num);
-			_sin[i] = Math.Sin(num);
+			double a = Math.PI * 2.0 * i / WaveSamples - Math.PI / 2.0;
+			_waveCos[i] = Math.Cos(a);
+			_waveSin[i] = Math.Sin(a);
 		}
 		RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
 		RenderOptions.SetEdgeMode(this, EdgeMode.Unspecified);
@@ -353,6 +359,7 @@ public sealed class VinylVisual : FrameworkElement
 		if (_quality != quality)
 		{
 			_quality = quality;
+			_waveAge = 1;
 			BuildGrooves();
 			InvalidateVisual();
 		}
@@ -423,6 +430,7 @@ public sealed class VinylVisual : FrameworkElement
 	public void Tick(double dt, float[]? levels)
 	{
 		dt = (double.IsFinite(dt) ? Math.Max(0.0, dt) : 0.0);
+		_waveAge += dt;
 		double num = (double.IsFinite(TargetRotationRpm) ? Math.Clamp(TargetRotationRpm, 24.0, 52.0) : 33.333);
 		double num2 = ((_playing && RotationEnabled) ? (num * 6.0) : 0.0);
 		double num3;
@@ -480,6 +488,7 @@ public sealed class VinylVisual : FrameworkElement
 		}
 		num11 = (_playing ? Math.Clamp(num11 / 12.0, 0.0, 1.0) : 0.0);
 		_bassEnergy += (num11 - _bassEnergy) * (1.0 - Math.Exp((0.0 - dt) / ((_bassEnergy < num11) ? 0.08 : 0.19)));
+		_wavePhase = (_wavePhase + dt * 0.34 * Math.Clamp(_bassEnergy * 3.0, 0.0, 1.0)) % (Math.PI * 2.0);
 		if (_coverFade >= 1.0)
 		{
 			_previousCover = null;
@@ -506,13 +515,13 @@ public sealed class VinylVisual : FrameworkElement
 	private void UpdateResources(AlbumPalette p)
 	{
 		Color accent = p.Accent;
-		for (int i = 0; i < 16; i++)
-		{
-			double num = (double)i / 15.0;
-			Color color = AlbumPalette.Mix(accent, p.Highlight, 0.16 + 0.43 * num);
-			_corePens[i] = PenFor(Color.FromArgb((byte)(215.0 + 39.0 * num), color.R, color.G, color.B), 3.1 + 0.65 * num);
-			_glowPens[i] = PenFor(Color.FromArgb((byte)(13.0 + 30.0 * num), accent.R, accent.G, accent.B), 7.8 + 1.5 * num);
-		}
+		Color wave = AlbumPalette.Mix(accent, p.Highlight, 0.24);
+		var flowBrush = new LinearGradientBrush(Color.FromArgb(90, accent.R, accent.G, accent.B), Color.FromArgb(100, p.Secondary.R, p.Secondary.G, p.Secondary.B), new Point(0, 0), new Point(1, 1));
+		flowBrush.Freeze();
+		_waveLines = new Pen(flowBrush, 0.32);
+		_waveLines.Freeze();
+		_waveOutline = PenFor(Color.FromArgb(225, wave.R, wave.G, wave.B), 1.0);
+		_waveGlow = PenFor(Color.FromArgb(28, accent.R, accent.G, accent.B), 4.0);
 		Color color2 = AlbumPalette.Mix(Color.FromRgb(14, 15, 20), accent, 0.09);
 		_body = Radial(new GradientStop(Color.FromRgb(50, 51, 59), 0.0), new GradientStop(Color.FromRgb(26, 27, 35), 0.31), new GradientStop(Color.FromRgb(14, 15, 22), 0.65), new GradientStop(color2, 0.88), new GradientStop(Color.FromRgb(7, 8, 12), 1.0));
 		_reflection = new LinearGradientBrush(new GradientStopCollection
@@ -560,6 +569,7 @@ public sealed class VinylVisual : FrameworkElement
 		dc.PushTransform(_centerShift);
 		dc.PushTransform(_drawingScale);
 		DrawSpectrum(dc);
+		dc.PushTransform(_recordScale);
 		double num2 = 142.0 + 1.6 * _bassEnergy;
 		dc.DrawEllipse(_ambientHalo, null, new Point(0.0, 0.0), num2, num2);
 		if (CenterTransparent)
@@ -577,7 +587,6 @@ public sealed class VinylVisual : FrameworkElement
 		{
 			dc.DrawDrawing(_grooves);
 		}
-		dc.Pop();
 		if (_quality != VinylQuality.UltraLight)
 		{
 			dc.DrawEllipse(_reflection, null, new Point(0.0, 0.0), 138.0, 138.0);
@@ -591,15 +600,12 @@ public sealed class VinylVisual : FrameworkElement
 		dc.DrawEllipse(null, _labelShadow, new Point(0.0, 0.0), 64.7, 64.7);
 		if (CoverRotates)
 		{
-			_rotateCover.Angle = _angle;
-			dc.PushTransform(_rotateCover);
+			// Already inside the same transform as the grooves.
 		}
+		else dc.Pop();
 		DrawCover(dc, _previousCoverTexture, 1.0 - _coverFade);
 		DrawCover(dc, _coverTexture, _coverFade);
-		if (CoverRotates)
-		{
-			dc.Pop();
-		}
+		if (CoverRotates) dc.Pop();
 		dc.DrawEllipse(_coverVignette, _labelEdge, new Point(0.0, 0.0), 63.3, 63.3);
 		dc.DrawEllipse(null, _centerNeedle, new Point(0.0, 0.0), 4.5, 4.5);
 		if (CenterTransparent)
@@ -612,28 +618,69 @@ public sealed class VinylVisual : FrameworkElement
 		}
 		dc.Pop();
 		dc.Pop();
+		dc.Pop();
 		LastRenderMs = (double)(Stopwatch.GetTimestamp() - timestamp) * 1000.0 / (double)Stopwatch.Frequency;
 	}
 
 	private void DrawSpectrum(DrawingContext dc)
 	{
-		dc.DrawEllipse(null, _spectrumGuide, new Point(0.0, 0.0), 150.7, 150.7);
-		for (int i = 0; i < 92; i++)
+		// Reuse frozen geometry between audio updates while the disc keeps the
+		// full render cadence. This avoids rebuilding hundreds of curves per frame.
+		if (_waveGeometry != null && _waveOutlineGeometry != null && _waveAge < 1.0 / 30.0)
 		{
-			int num = (i + 92 - 1) % 92;
-			int num2 = (i + 1) % 92;
-			double num3 = Math.Clamp(0.64 * (double)_display[i] + 0.18 * (double)(_display[num] + _display[num2]), 0.0, 1.0);
-			int num4 = Math.Clamp((int)Math.Round(num3 * 15.0), 0, 15);
-			double num5 = 152.7;
-			double num6 = SpectrumTipRadius(num3);
-			Point point = new Point(num5 * _cos[i], num5 * _sin[i]);
-			Point point2 = new Point(num6 * _cos[i], num6 * _sin[i]);
-			if (num3 > 0.065 && _quality != VinylQuality.UltraLight)
-			{
-				dc.DrawLine(_glowPens[num4], point, point2);
-			}
-			dc.DrawLine(_corePens[num4], point, point2);
+			DrawCachedWave(dc);
+			return;
 		}
+		_waveAge = 0;
+		// The supplied SVG uses curved flow lines between the disc and a closed contour.
+		// The 92 real FFT bands are cyclically interpolated,
+		// while a bounded low-frequency envelope gives the reference its soft lobes.
+		for (int i = 0; i < WaveSamples; i++)
+		{
+			double a = Math.PI * 2.0 * i / WaveSamples;
+			double band = (double)i * Bars / WaveSamples;
+			int b = (int)band;
+			double f = band - b;
+			double x = _display[(b + Bars - 1) % Bars] * .18 + _display[b] * .64 + _display[(b + 1) % Bars] * .18;
+			double y = _display[b] * .18 + _display[(b + 1) % Bars] * .64 + _display[(b + 2) % Bars] * .18;
+			double audio = x + (y - x) * f;
+			_waveRadius[i] = LiquidRadius(a, audio, _wavePhase);
+		}
+		int lines = _quality == VinylQuality.Cinematic ? 144 : (_quality == VinylQuality.UltraLight ? 60 : 90);
+		var geometry = new StreamGeometry();
+		using (var context = geometry.Open())
+		{
+			for (int line = 0; line < lines; line++)
+			{
+				int i = line * WaveSamples / lines;
+				double c = _waveCos[i], s = _waveSin[i], r = _waveRadius[i];
+				double tangent = 4.0 + 8.0 * Math.Sin(line * Math.PI * 2.0 / lines * 3.0 + _wavePhase);
+				double inner = 84.2;
+				context.BeginFigure(new Point(inner * c, inner * s), false, false);
+				context.BezierTo(new Point((inner + (r-inner)*.35)*c - tangent*s, (inner + (r-inner)*.35)*s + tangent*c),
+					new Point((inner + (r-inner)*.75)*c - tangent*.6*s, (inner + (r-inner)*.75)*s + tangent*.6*c),
+					new Point(r*c, r*s), true, false);
+			}
+		}
+		geometry.Freeze();
+		_waveGeometry = geometry;
+		var outline = new StreamGeometry();
+		using (var context = outline.Open())
+		{
+			context.BeginFigure(new Point(_waveRadius[0] * _waveCos[0], _waveRadius[0] * _waveSin[0]), false, true);
+			for (int i = 1; i < WaveSamples; i++) context.LineTo(new Point(_waveRadius[i] * _waveCos[i], _waveRadius[i] * _waveSin[i]), true, false);
+		}
+		outline.Freeze();
+		_waveOutlineGeometry = outline;
+		DrawCachedWave(dc);
+	}
+
+	private void DrawCachedWave(DrawingContext dc)
+	{
+		dc.DrawGeometry(null, _waveLines, _waveGeometry);
+		if (_quality != VinylQuality.UltraLight) dc.DrawGeometry(null, _waveGlow, _waveOutlineGeometry);
+		dc.DrawGeometry(null, _waveOutline, _waveOutlineGeometry);
+		dc.DrawEllipse(null, _spectrumGuide, new Point(0, 0), 157.5, 157.5);
 	}
 
 	private void DrawCover(DrawingContext dc, BitmapSource? texture, double opacity)

@@ -1296,6 +1296,17 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			float num5 = vinylVisual.SpectrumValue(15);
 			return num3 > 0f && num3 < num4 && num4 < 1f && num5 < num4 && num5 > 0f;
 		});
+		Check("Liquid wave closes at the seam and responds within safe bounds", () =>
+		{
+			for (int i = 0; i < 144; i++)
+			{
+				double a = i * Math.PI * 2 / 144;
+				double quiet = VinylVisual.LiquidRadius(a, 0, .7);
+				double loud = VinylVisual.LiquidRadius(a, 1, .7);
+				if (quiet < 108 || loud > 150 || loud <= quiet) return false;
+			}
+			return Math.Abs(VinylVisual.LiquidRadius(0, .5, .7) - VinylVisual.LiquidRadius(2 * Math.PI, .5, .7)) < 1e-9;
+		});
 		Check("Vinyl rotation is time-based and slows on pause", () =>
 		{
 			VinylVisual vinylVisual = new VinylVisual();

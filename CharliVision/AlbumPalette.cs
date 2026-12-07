@@ -8,7 +8,7 @@ public readonly record struct AlbumPalette(Color Accent, Color Secondary, Color 
 {
 	public static AlbumPalette Neutral => new AlbumPalette(Color.FromRgb(186, 204, 220), Color.FromRgb(141, 162, 180), Color.FromRgb(246, 249, 253), Monochrome: true);
 
-	public static AlbumPalette Default => new AlbumPalette(Color.FromRgb(245, 108, 38), Color.FromRgb(249, 151, 66), Color.FromRgb(byte.MaxValue, 236, 219), Monochrome: false);
+	public static AlbumPalette Default => new AlbumPalette(Color.FromRgb(0, 181, 255), Color.FromRgb(113, 70, 255), Color.FromRgb(184, 239, 255), Monochrome: false);
 
 	public static Color Mix(Color a, Color b, double t)
 	{
