@@ -190,7 +190,10 @@ public sealed class VinylVisual : FrameworkElement
 			+ (.13 + .07 * mids) * Math.Sin(7 * angle + 1.25 - phase2)
 			+ .09 * Math.Sin(3 * angle - .7 + phase2)
 			+ .035 * highs * Math.Sin(11 * angle + phase1);
-		return Math.Clamp(118 + 20 * shape + 10 * Math.Clamp(audio, 0, 1), 118, 150);
+		double level = Math.Clamp(audio, 0, 1);
+		// A soft knee keeps strong transients inside the same safe drawing area.
+		double compressed = (1.0 - Math.Exp(-2.0 * level)) / (1.0 - Math.Exp(-2.0));
+		return Math.Clamp(116 + 22 * shape + 14 * compressed, 116, 150);
 	}
 
 	internal double FlowDegrees => _flowAngle * 180.0 / Math.PI;
@@ -509,12 +512,12 @@ public sealed class VinylVisual : FrameworkElement
 		_highEnergy += (highs - _highEnergy) * energyAlpha;
 		double energy = Math.Clamp(_bassEnergy * .5 + _midEnergy * .35 + _highEnergy * .15, 0, 1);
 		// FFT energy drives a smoothed flow rate; this is not an inferred BPM.
-		double targetFlow = _playing && energy > .004 ? (3.0 + 27.0 * Math.Sqrt(energy)) * Math.PI / 180.0 : 0.0;
+		double targetFlow = _playing && energy > .004 ? (5.0 + 35.0 * Math.Sqrt(energy)) * Math.PI / 180.0 : 0.0;
 		_flowSpeed += (targetFlow - _flowSpeed) * (1.0 - Math.Exp(-dt / (targetFlow > _flowSpeed ? .65 : 1.1)));
 		_flowAngle = (_flowAngle + _flowSpeed * dt) % (2 * Math.PI);
 		double motion = Math.Clamp(_flowSpeed / (12 * Math.PI / 180.0), 0, 2);
-		_wavePhase1 = (_wavePhase1 + dt * (.20 + .30 * _midEnergy) * motion) % (2 * Math.PI);
-		_wavePhase2 = (_wavePhase2 + dt * (.11 + .22 * _bassEnergy) * motion) % (2 * Math.PI);
+		_wavePhase1 = (_wavePhase1 + dt * (.34 + .48 * _midEnergy) * motion) % (2 * Math.PI);
+		_wavePhase2 = (_wavePhase2 + dt * (.22 + .36 * _bassEnergy) * motion) % (2 * Math.PI);
 		if (_coverFade >= 1.0)
 		{
 			_previousCover = null;
