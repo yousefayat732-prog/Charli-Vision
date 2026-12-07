@@ -382,8 +382,8 @@ public partial class MainWindow : Window, IComponentConnector
 		_desktop = new DesktopLayer(this);
 		_settings.AlwaysOnTop = false;
 		_settings.Scale = Math.Clamp(_settings.Scale, 0.65, 1.65);
-		Width = 980.0 * _settings.Scale;
-		Height = 380.0 * _settings.Scale;
+		Width = 1080.0 * _settings.Scale;
+		Height = 480.0 * _settings.Scale;
 		Topmost = false;
 		double? left = _settings.Left;
 		if (left.HasValue)
@@ -2066,15 +2066,15 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			Vinyl.SetQuality(result);
 		}
-		if (Math.Abs(Width - 980.0 * _settings.Scale) > 0.5)
+		if (Math.Abs(Width - 1080.0 * _settings.Scale) > 0.5)
 		{
-			Width = 980.0 * _settings.Scale;
+			Width = 1080.0 * _settings.Scale;
 		}
-		if (Math.Abs(Height - 380.0 * _settings.Scale) > 0.5)
+		if (Math.Abs(Height - 480.0 * _settings.Scale) > 0.5)
 		{
-			Height = 380.0 * _settings.Scale;
+			Height = 480.0 * _settings.Scale;
 		}
-		double num = 350.0 * _settings.VinylScale;
+		double num = Math.Min(460.0, 450.0 * _settings.VinylScale);
 		Vinyl.Width = num;
 		Vinyl.Height = num;
 		TitleRegion.Margin = new Thickness(12.0 + _settings.LyricsSpacing, 14.0, 32.0, 14.0);
@@ -2387,8 +2387,8 @@ public partial class MainWindow : Window, IComponentConnector
 	private void SetScale(double factor)
 	{
 		_settings.Scale = factor;
-		Width = 980.0 * factor;
-		Height = 380.0 * factor;
+		Width = 1080.0 * factor;
+		Height = 480.0 * factor;
 		SavePlacement();
 	}
 
