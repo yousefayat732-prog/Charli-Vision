@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
+using System.Windows.Input;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -65,12 +67,31 @@ internal sealed class RenaissanceWindow : Window
         var b=new Button{Content=label,Padding=new Thickness(14,8,14,8),Margin=new Thickness(4),Foreground=White,Background=Surface,BorderBrush=BorderBrushToken,Cursor=System.Windows.Input.Cursors.Hand,MinHeight=36};
         var template=new ControlTemplate(typeof(Button));var border=new FrameworkElementFactory(typeof(Border));border.SetValue(Border.CornerRadiusProperty,new CornerRadius(10));border.SetValue(Border.BorderThicknessProperty,new Thickness(1));foreach(var p in new[]{(Border.BackgroundProperty,"Background"),(Border.BorderBrushProperty,"BorderBrush"),(Border.PaddingProperty,"Padding")})border.SetBinding(p.Item1,new System.Windows.Data.Binding(p.Item2){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
         var cp=new FrameworkElementFactory(typeof(ContentPresenter));cp.SetValue(ContentPresenter.HorizontalAlignmentProperty,HorizontalAlignment.Center);cp.SetValue(ContentPresenter.VerticalAlignmentProperty,VerticalAlignment.Center);border.AppendChild(cp);template.VisualTree=border;
-        var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};hover.Setters.Add(new Setter(System.Windows.Controls.Control.BackgroundProperty,B("#2C3A4B")));template.Triggers.Add(hover);var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};disabled.Setters.Add(new Setter(UIElement.OpacityProperty,.45));template.Triggers.Add(disabled);b.Template=template;return b;
+        var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};hover.Setters.Add(new Setter(System.Windows.Controls.Control.BackgroundProperty,B("#2C3A4B")));template.Triggers.Add(hover);var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};disabled.Setters.Add(new Setter(UIElement.OpacityProperty,.45));template.Triggers.Add(disabled);var focus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};focus.Setters.Add(new Setter(System.Windows.Controls.Control.BorderBrushProperty,Accent));template.Triggers.Add(focus);b.Template=template;return b;
+    }
+    private static void A11y(DependencyObject element,string id,string? name=null){
+        AutomationProperties.SetAutomationId(element,id);
+        if(name!=null)AutomationProperties.SetName(element,name);
+    }
+    private readonly DispatcherTimer _seekCommit=new(){Interval=TimeSpan.FromMilliseconds(120)};
+    private bool _seekPending;
+    private readonly DispatcherTimer _settingsCommit=new(){Interval=TimeSpan.FromMilliseconds(250)};
+    private async Task CommitSeek(){
+        _seekCommit.Stop();
+        if(!_seekPending||_closed)return;
+        _seekPending=false;
+        try{if(_local.FilePath!=null)_local.Seek(_seek.Value);else if(_session?.CanSeek==true&&!_isolatedRun)await _media.Command("seek",_seek.Value);}
+        catch(Exception ex){_status.Text="Seek: "+ex.GetType().Name;}
+    }
+    internal void QaStartUiSession(){
+        if(!_isolatedRun)throw new InvalidOperationException("Isolated UI QA required.");
+        _settings.OrbitHotkey="Ctrl+Alt+F11";
+        OpenPath(Assets("demo.wav"),true,0);
     }
     private static Border Card(UIElement content)=>new(){Child=content,Background=Surface,CornerRadius=new CornerRadius(20),BorderBrush=BorderBrushToken,BorderThickness=new Thickness(1),Padding=new Thickness(24)};
     private static string Assets(string name)=>Path.Combine(AppContext.BaseDirectory,"RenaissanceAssets",name);
     internal RenaissanceWindow(bool qa=false,bool isolatedRun=false){_qaMode=qa;_isolatedRun=isolatedRun;if(isolatedRun)_settings=new RenaissanceSettings();RenaissanceTheme.Apply(this); System.Windows.Automation.AutomationProperties.SetName(_play,"Wiedergabe oder Pause");System.Windows.Automation.AutomationProperties.SetName(_prev,"Vorheriger Titel");System.Windows.Automation.AutomationProperties.SetName(_nextButton,"Naechster Titel");System.Windows.Automation.AutomationProperties.SetName(_seek,"Wiedergabeposition");System.Windows.Automation.AutomationProperties.SetName(_sourcePicker,"Medienquelle"); _resolver=new LyricsResolver(new ILyricsProvider[]{_online});_localRequest=_localEpoch.Advance();
-        Title="Charli Vision — Renaissance";MinWidth=720;MinHeight=540;
+        Title="Charli Vision — Renaissance";A11y(this,"vision.main");A11y(_play,"playback.toggle","Wiedergabe oder Pause");A11y(_prev,"playback.previous","Vorheriger Titel");A11y(_nextButton,"playback.next","Nächster Titel");A11y(_seek,"playback.seek","Wiedergabeposition in Millisekunden");A11y(_sourcePicker,"source.selector","Medienquelle");A11y(_title,"track.title");A11y(_tier,"lyrics.tier");A11y(_current,"lyrics.current");A11y(_time,"playback.time");A11y(_status,"vision.status");MinWidth=720;MinHeight=540;
         // Give the record room on larger monitors while keeping smaller work areas usable.
         Width=Math.Max(MinWidth,Math.Min(1400,SystemParameters.WorkArea.Width-40));
         Height=Math.Max(MinHeight,Math.Min(900,SystemParameters.WorkArea.Height-40));
@@ -79,26 +100,29 @@ internal sealed class RenaissanceWindow : Window
         var header=new DockPanel{LastChildFill=true,Margin=new Thickness(0,0,0,20)};
         var brand=new StackPanel();brand.Children.Add(Text("CHARLI",18,true));var v=Text("VISION  /  RENAISSANCE",12);v.Foreground=Accent;brand.Children.Add(v);DockPanel.SetDock(brand,Dock.Left);header.Children.Add(brand);
         var nav=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
-        foreach(var p in new[]{("Erlebnis",(Action)ShowExperience),("Einstellungen",ShowSettings),("Diagnose",ShowDiagnostics)}){var b=Button(p.Item1);b.Click+=(_,_)=>p.Item2();nav.Children.Add(b);}
+        foreach(var p in new[]{("Erlebnis",(Action)ShowExperience),("Einstellungen",ShowSettings),("Diagnose",ShowDiagnostics)}){var b=Button(p.Item1);A11y(b,p.Item1=="Erlebnis"?"nav.experience":p.Item1=="Einstellungen"?"nav.settings":"nav.diagnostics",p.Item1);b.Click+=(_,_)=>p.Item2();nav.Children.Add(b);}
         header.Children.Add(nav);DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
         var footer=new DockPanel{Margin=new Thickness(0,16,0,0)};var controls=new StackPanel{Orientation=Orientation.Horizontal};
         _prev.Click+=async(_,_)=>await Control("previous");_play.Click+=async(_,_)=>await Control("toggle");_nextButton.Click+=async(_,_)=>await Control("next");
         controls.Children.Add(_prev);controls.Children.Add(_play);controls.Children.Add(_nextButton);DockPanel.SetDock(controls,Dock.Right);footer.Children.Add(controls);
         DockPanel.SetDock(_duration,Dock.Right);_duration.Margin=new Thickness(12);footer.Children.Add(_duration);DockPanel.SetDock(_time,Dock.Left);_time.Margin=new Thickness(12);footer.Children.Add(_time);footer.Children.Add(_seek);
         var footerStack=new StackPanel();var footerCard=Card(footer);footerCard.Padding=new Thickness(14,8,14,8);footerStack.Children.Add(footerCard);_status.Foreground=Secondary;footerStack.Children.Add(_status);DockPanel.SetDock(footerStack,Dock.Bottom);root.Children.Add(footerStack);
-        _seek.PreviewMouseLeftButtonUp+=async(_,_)=>{if(!_updatingSeek){if(_local.FilePath!=null)_local.Seek(_seek.Value);else await _media.Command("seek",_seek.Value);}};
+                _seek.ValueChanged+=(_,_)=>{if(_updatingSeek||_qaMode||!_seek.IsEnabled)return;_seekPending=true;_seekCommit.Stop();if(!_seek.IsMouseCaptureWithin)_seekCommit.Start();};
+        _seekCommit.Tick+=async(_,_)=>await CommitSeek();_settingsCommit.Tick+=(_,_)=>{_settingsCommit.Stop();Save();};
+        _seek.PreviewMouseLeftButtonUp+=async(_,_)=>await CommitSeek();
+        _seek.LostMouseCapture+=(_,_)=>{if(_seekPending)_seekCommit.Start();};
         root.Children.Add(_body);Content=new Border{Child=root,Background=new LinearGradientBrush((Color)ColorConverter.ConvertFromString("#182235"),(Color)ColorConverter.ConvertFromString("#10131A"),new Point(0,.35),new Point(1,1))};
         ApplyProfile();ShowExperience();
         _poll.Tick+=async(_,_)=>{await Poll();if(!_renderSubscribed)Render(null,EventArgs.Empty);RefreshOrbit();};if(!qa)_poll.Start();
         if(!qa){IsVisibleChanged+=(_,_)=>RefreshRendering();StateChanged+=(_,_)=>RefreshRendering();}
-        Closed+=(_,_)=>{_closed=true;_poll.Stop();CompositionTarget.Rendering-=Render;_orbit?.Close();_localEpoch.Dispose();_local.Dispose();_media.Dispose();_online.Dispose();};
+        Closed+=(_,_)=>{_closed=true;if(_settingsCommit.IsEnabled){_settingsCommit.Stop();Save();}_seekCommit.Stop();_poll.Stop();CompositionTarget.Rendering-=Render;_orbit?.Close();_localEpoch.Dispose();_local.Dispose();_media.Dispose();_online.Dispose();};
         if(!qa)Loaded+=async(_,_)=>{await Poll();if(_settings.OrbitEnabled)ShowOrbit();};
     }
     private void ShowExperience(){
         _body.Children.Clear();_body.ColumnDefinitions.Clear();if(_experience!=null){_body.Children.Add(_experienceHost!);UpdateResponsive();RefreshRendering();return;}var exp=new Grid();_experience=exp;exp.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(46,GridUnitType.Star)});exp.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(54,GridUnitType.Star)});
         var left=new DockPanel{Margin=new Thickness(0,0,20,0)};_experienceLeft=left;
         var info=new StackPanel();var label=Text("JETZT LÄUFT",12,true);label.Foreground=Secondary;info.Children.Add(label);info.Children.Add(_title);_artist.Foreground=Secondary;info.Children.Add(_artist);
-        var actions=new WrapPanel();var open=Button("Lokale Musik öffnen");open.Click+=(_,_)=>OpenLocal();var demo=Button("Renaissance-Demo");demo.Click+=(_,_)=>OpenDemo();var art=Button("Eigenes Cover auswählen");art.Click+=(_,_)=>ChooseOwnArtwork();actions.Children.Add(art);var ext=Button("Windows-Medien");ext.Click+=async(_,_)=>{_localRequest=_localEpoch.Advance();_local.Dispose();_sourcePicker.IsEnabled=true;RefreshRendering();_result=new();_line=-2;_lastEpoch=-1;await Poll();};actions.Children.Add(open);actions.Children.Add(demo);actions.Children.Add(ext);var lyricsSearch=Button("Online-Lyrics (lokal)");lyricsSearch.Click+=async(_,_)=>await SearchLocalLyrics();actions.Children.Add(lyricsSearch);var genesis=Button("GENESIS");genesis.Click+=async(_,_)=>await OpenGenesis();actions.Children.Add(genesis);actions.Children.Add(_sourcePicker);_sourcePicker.SelectionChanged+=async(_,_)=>{if(_refreshingSources)return;_media.Select(_sourcePicker.SelectedIndex<=0?null:_sourcePicker.SelectedItem as string);_session=null;_lastEpoch=-1;_result=new();_line=-2;_clock.Set(0,null,false,1,Stopwatch.GetTimestamp());await Poll();};var sourceExpander=new Expander{Header="Quelle & Lyrics",Foreground=Secondary,FontSize=13,Content=actions,Margin=new Thickness(0,5,0,0),IsExpanded=false};info.Children.Add(sourceExpander);
+        var actions=new WrapPanel();var open=Button("Lokale Musik öffnen");open.Click+=(_,_)=>OpenLocal();var demo=Button("Renaissance-Demo");demo.Click+=(_,_)=>OpenDemo();var art=Button("Eigenes Cover auswählen");art.Click+=(_,_)=>ChooseOwnArtwork();actions.Children.Add(art);var ext=Button("Windows-Medien");ext.Click+=async(_,_)=>{_seekCommit.Stop();_seekPending=false;_localRequest=_localEpoch.Advance();_local.Dispose();_sourcePicker.IsEnabled=true;RefreshRendering();_result=new();_line=-2;_lastEpoch=-1;await Poll();};actions.Children.Add(open);actions.Children.Add(demo);actions.Children.Add(ext);var lyricsSearch=Button("Online-Lyrics (lokal)");lyricsSearch.Click+=async(_,_)=>await SearchLocalLyrics();actions.Children.Add(lyricsSearch);var genesis=Button("GENESIS");genesis.Click+=async(_,_)=>await OpenGenesis();actions.Children.Add(genesis);actions.Children.Add(_sourcePicker);_sourcePicker.SelectionChanged+=async(_,_)=>{if(_refreshingSources)return;_seekCommit.Stop();_seekPending=false;_media.Select(_sourcePicker.SelectedIndex<=0?null:_sourcePicker.SelectedItem as string);_session=null;_lastEpoch=-1;_result=new();_line=-2;_clock.Set(0,null,false,1,Stopwatch.GetTimestamp());await Poll();};var sourceExpander=new Expander{Header="Quelle & Lyrics",Foreground=Secondary,FontSize=13,Content=actions,Margin=new Thickness(0,5,0,0),IsExpanded=false};A11y(sourceExpander,"source.expand","Quelle und Lyrics");A11y(open,"source.openFile");A11y(demo,"source.demo");A11y(art,"source.artwork");A11y(ext,"source.windows");A11y(lyricsSearch,"lyrics.search");A11y(genesis,"lyrics.genesis");if(_isolatedRun){ext.IsEnabled=false;lyricsSearch.IsEnabled=false;genesis.IsEnabled=false;open.IsEnabled=false;art.IsEnabled=false;}info.Children.Add(sourceExpander);
         DockPanel.SetDock(info,Dock.Top);left.Children.Add(info);left.Children.Add(_disc);exp.Children.Add(left);
         var right=new DockPanel();var head=Text("LIVING LYRICS",13,true);head.Foreground=Secondary;DockPanel.SetDock(head,Dock.Top);right.Children.Add(head);
         _tier.Foreground=Accent;DockPanel.SetDock(_tier,Dock.Top);right.Children.Add(_tier);
@@ -140,13 +164,13 @@ internal sealed class RenaissanceWindow : Window
     private void ShowSettings(){
         _body.Children.Clear();_body.ColumnDefinitions.Clear();RefreshRendering();
         var panel=new StackPanel();panel.Children.Add(Text("Einstellungen",30,true));panel.Children.Add(Text("Dein Erlebnis. Deine Kontrolle.",14));
-        var profile=new ComboBox{ItemsSource=new[]{"Balanced","Hyper","Reduced Motion"},SelectedItem=_settings.Profile,Margin=new Thickness(0,8,0,12),MinHeight=34};panel.Children.Add(Text("Darstellung und Leistung",16,true));panel.Children.Add(profile);
+        var profile=new ComboBox{ItemsSource=new[]{"Balanced","Hyper","Reduced Motion"},SelectedItem=_settings.Profile,Margin=new Thickness(0,8,0,12),MinHeight=34};panel.Children.Add(Text("Darstellung und Leistung",16,true));A11y(profile,"settings.profile","Darstellungsprofil");panel.Children.Add(profile);
         profile.SelectionChanged+=(_,_)=>{if(profile.SelectedItem is string s){_settings.Profile=s;ApplyProfile();Save();}};
-        var reduced=new CheckBox{Content="Bewegung reduzieren",IsChecked=_settings.ReducedMotion,Foreground=White,Margin=new Thickness(0,8,0,8)};panel.Children.Add(reduced);reduced.Click+=(_,_)=>{_settings.ReducedMotion=reduced.IsChecked==true;ApplyProfile();Save();};
-        panel.Children.Add(Text("ORBIT Micro-Dock",16,true));var orbit=new CheckBox{Content="ORBIT anzeigen (Vorschau)",IsChecked=_settings.OrbitEnabled,Foreground=White,Margin=new Thickness(0,8,0,8)};panel.Children.Add(orbit);orbit.Click+=(_,_)=>{_settings.OrbitEnabled=orbit.IsChecked==true;if(_settings.OrbitEnabled)ShowOrbit();else{_orbit?.Close();_orbit=null;}Save();};
-                var hotkeys=new ComboBox{ItemsSource=new[]{"Alt+M","Ctrl+Alt+M","Ctrl+Shift+M","Ctrl+Alt+F9","Ctrl+Alt+F10","Ctrl+Alt+F11"},SelectedItem=_settings.OrbitHotkey,Margin=new Thickness(0,8,0,8),MinHeight=34};panel.Children.Add(Text("ORBIT Tastenkombination",14));panel.Children.Add(hotkeys);
+        var reduced=new CheckBox{Content="Bewegung reduzieren",IsChecked=_settings.ReducedMotion,Foreground=White,Margin=new Thickness(0,8,0,8)};A11y(reduced,"settings.reducedMotion","Bewegung reduzieren");panel.Children.Add(reduced);void ChangeReduced(){_settings.ReducedMotion=reduced.IsChecked==true;ApplyProfile();Save();}reduced.Checked+=(_,_)=>ChangeReduced();reduced.Unchecked+=(_,_)=>ChangeReduced();
+        panel.Children.Add(Text("ORBIT Micro-Dock",16,true));var orbit=new CheckBox{Content="ORBIT anzeigen (Vorschau)",IsChecked=_settings.OrbitEnabled,Foreground=White,Margin=new Thickness(0,8,0,8)};A11y(orbit,"settings.orbitEnabled","ORBIT anzeigen");panel.Children.Add(orbit);void ChangeOrbit(){_settings.OrbitEnabled=orbit.IsChecked==true;if(_settings.OrbitEnabled)ShowOrbit();else{_orbit?.Close();_orbit=null;}Save();}orbit.Checked+=(_,_)=>ChangeOrbit();orbit.Unchecked+=(_,_)=>ChangeOrbit();
+                var hotkeys=new ComboBox{ItemsSource=new[]{"Alt+M","Ctrl+Alt+M","Ctrl+Shift+M","Ctrl+Alt+F9","Ctrl+Alt+F10","Ctrl+Alt+F11"},SelectedItem=_settings.OrbitHotkey,Margin=new Thickness(0,8,0,8),MinHeight=34};panel.Children.Add(Text("ORBIT Tastenkombination",14));A11y(hotkeys,"settings.orbitHotkey","ORBIT Tastenkombination");panel.Children.Add(hotkeys);
         bool changing=false;hotkeys.SelectionChanged+=(_,_)=>{if(changing||hotkeys.SelectedItem is not string key)return;if(_orbit!=null&&!_orbit.Rebind(key)){changing=true;hotkeys.SelectedItem=_settings.OrbitHotkey;changing=false;return;}_settings.OrbitHotkey=key;Save();};
-        var scale=new Slider{Minimum=.5,Maximum=1.5,TickFrequency=.1,IsSnapToTickEnabled=true,Value=_settings.OrbitScale};panel.Children.Add(Text("ORBIT Größe 50–150 %",14));panel.Children.Add(scale);scale.ValueChanged+=(_,_)=>{_settings.OrbitScale=scale.Value;_orbit?.Configure(scale.Value,_settings.ReducedMotion||_settings.Profile=="Reduced Motion");};scale.PreviewMouseLeftButtonUp+=(_,_)=>Save();scale.LostKeyboardFocus+=(_,_)=>Save();
+        var scale=new Slider{Minimum=.5,Maximum=1.5,TickFrequency=.1,IsSnapToTickEnabled=true,Value=_settings.OrbitScale};panel.Children.Add(Text("ORBIT Größe 50–150 %",14));A11y(scale,"settings.orbitScale","ORBIT Größe");panel.Children.Add(scale);scale.ValueChanged+=(_,_)=>{_settings.OrbitScale=scale.Value;_orbit?.Configure(scale.Value,_settings.ReducedMotion||_settings.Profile=="Reduced Motion");_settingsCommit.Stop();_settingsCommit.Start();};scale.PreviewMouseLeftButtonUp+=(_,_)=>Save();scale.LostKeyboardFocus+=(_,_)=>Save();scale.ValueChanged+=(_,_)=>{if(!scale.IsMouseCaptureWithin)Save();};
         panel.Children.Add(Text("Audio & Datenschutz",16,true));panel.Children.Add(Text("Nur selbst ausgewählte lokale Dateien werden analysiert. Externe Windows-Sessions bleiben im Metadatenmodus. Keine Systemmix-Aufnahme und keine KI-Verarbeitung von Streaming-Inhalten.",14));
                 panel.Children.Add(Text("Beta-Einstellungen übernehmen",16,true));
         panel.Children.Add(Text("Nur kompatible Darstellungswerte. Die Beta wird nicht verändert. Hotkeys, Updates, KI und private Caches bleiben getrennt.",14));
@@ -157,10 +181,10 @@ internal sealed class RenaissanceWindow : Window
                 if(MessageBox.Show(this,string.Join(Environment.NewLine,plan.Changes),"Darstellung übernehmen?",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
                 _settings=RenaissanceMigration.Commit(plan,RenaissanceMigration.BetaSettings,V13Paths.Root);ApplyProfile();ShowSettings();_status.Text="Darstellung übernommen. Rückgängig verfügbar.";
             }catch(Exception ex){_status.Text="Migration: "+ex.GetType().Name;}
-        };panel.Children.Add(migrate);
+        };A11y(migrate,"settings.migrate");if(_isolatedRun)migrate.IsEnabled=false;panel.Children.Add(migrate);
         var rollback=Button("Übernahme rückgängig machen");rollback.IsEnabled=RenaissanceMigration.HasRollback(V13Paths.Root);
-        rollback.Click+=(_,_)=>{try{_settings=RenaissanceMigration.Rollback(V13Paths.Root);ApplyProfile();ShowSettings();_status.Text="Vorherige Renaissance-Einstellungen wiederhergestellt.";}catch(Exception ex){_status.Text="Rollback: "+ex.GetType().Name;}};panel.Children.Add(rollback);
-        panel.Children.Add(Text("Integrationen und Updates",16,true));panel.Children.Add(Text("Separater V13-Kanal. Automatische Updates bleiben deaktiviert, bis ein eigener signierter Feed eingerichtet ist.",14));var reset=Button("V13-Darstellung zurücksetzen");reset.Click+=(_,_)=>{_settings.Profile="Hyper";_settings.ReducedMotion=false;ApplyProfile();Save();ShowSettings();};panel.Children.Add(reset);
+        rollback.Click+=(_,_)=>{try{_settings=RenaissanceMigration.Rollback(V13Paths.Root);ApplyProfile();ShowSettings();_status.Text="Vorherige Renaissance-Einstellungen wiederhergestellt.";}catch(Exception ex){_status.Text="Rollback: "+ex.GetType().Name;}};A11y(rollback,"settings.rollback");if(_isolatedRun)rollback.IsEnabled=false;panel.Children.Add(rollback);
+        panel.Children.Add(Text("Integrationen und Updates",16,true));panel.Children.Add(Text("Separater V13-Kanal. Automatische Updates bleiben deaktiviert, bis ein eigener signierter Feed eingerichtet ist.",14));var reset=Button("V13-Darstellung zurücksetzen");reset.Click+=(_,_)=>{_settings.Profile="Hyper";_settings.ReducedMotion=false;ApplyProfile();Save();ShowSettings();};A11y(reset,"settings.reset");panel.Children.Add(reset);
         _body.Children.Add(Card(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}));
     }
     private void ShowDiagnostics(){
@@ -169,7 +193,7 @@ internal sealed class RenaissanceWindow : Window
     private void ApplyProfile(){_disc.HyperPulseEnabled=_settings.Profile!="Balanced";_disc.RotationEnabled=!_settings.ReducedMotion&&_settings.Profile!="Reduced Motion"&&_local.FilePath!=null;_orbit?.Configure(_settings.OrbitScale,_settings.ReducedMotion||_settings.Profile=="Reduced Motion");}
     private void Save(){if(!_isolatedRun)V13Paths.Save("settings.json",_settings);}
     private void OpenLocal(){var picker=new OpenFileDialog{Filter="Audio|*.wav;*.mp3;*.flac;*.m4a;*.aac;*.wma",CheckFileExists=true};if(picker.ShowDialog(this)!=true)return;try{OpenPath(picker.FileName,false);}catch(Exception ex){_status.Text="Lokale Datei konnte nicht geöffnet werden: "+ex.GetType().Name;}}
-    private void OpenDemo(){try{OpenPath(Assets("demo.wav"),true);}catch(Exception ex){_status.Text="Demo nicht verfügbar: "+ex.GetType().Name;}}
+    private void OpenDemo(){try{OpenPath(Assets("demo.wav"),true,_isolatedRun?0:1);}catch(Exception ex){_status.Text="Demo nicht verfügbar: "+ex.GetType().Name;}}
     private void ChooseOwnArtwork(){
         if(_local.FilePath==null){_status.Text="Wähle zuerst eine lokale Audiodatei aus.";return;}
         var picker=new OpenFileDialog{Title="Eigenes oder zur Darstellung freigegebenes Cover auswählen",Filter="Bilder|*.png;*.jpg;*.jpeg",CheckFileExists=true};
@@ -188,7 +212,7 @@ internal sealed class RenaissanceWindow : Window
     internal void QaApplyOwnArtwork(string path)=>ApplyOwnArtwork(path);
     internal BitmapSource? QaOwnArtwork=>_ownCover;
     private void OpenPath(string path,bool demo,float streamGain=1){
-        _localRequest=_localEpoch.Advance();_local.Open(path,streamGain);_sourcePicker.IsEnabled=false;_demoLocal=demo;_line=-2;_result=new();RefreshRendering();
+        _seekCommit.Stop();_seekPending=false;_localRequest=_localEpoch.Advance();_local.Open(path,streamGain);_sourcePicker.IsEnabled=false;_demoLocal=demo;_line=-2;_result=new();RefreshRendering();
         try{_result=demo?LocalLyrics.Demo(Assets("demo_timing.json")):LocalLyrics.FromSidecar(path,_local.Duration);}catch(Exception ex){_status.Text="Lyrics-Import: "+ex.GetType().Name;_result=new();}
         BitmapSource? cover=null;if(demo){var bmp=new BitmapImage();bmp.BeginInit();bmp.UriSource=new Uri(Assets("ARTWORK_1.png"));bmp.CacheOption=BitmapCacheOption.OnLoad;bmp.EndInit();bmp.Freeze();cover=bmp;}
         _ownCover=cover;_title.Text=demo?"Horizont":Path.GetFileNameWithoutExtension(path);_artist.Text=demo?"Originale Designstudie · synthetisches Demo-Audio":"Lokale Datei · eigene Audioquelle";_tier.Text=_result.Tier;_disc.SetPaletteImmediate(cover==null?AlbumPalette.Neutral:AlbumPalette.Analyze(cover));_disc.SetTrack(true,cover,true);_lastPlaying=true;ApplyProfile();_status.Text=demo?"Demo-Wortzeiten sind manuell gesetzt, keine Gesangsausrichtung.":"Lokale Audioanalyse aktiv.";
@@ -273,7 +297,7 @@ internal sealed class RenaissanceWindow : Window
     }
     private async Task Control(string command){if(_controlBusy)return;_controlBusy=true;
         try{if(_local.FilePath!=null){if(command=="toggle")_local.Toggle();else _status.Text="Keine lokale Wiedergabeliste verfügbar.";return;}
-            if(_session==null)return;if(command=="toggle")command=_session.Playing?"pause":"play";
+            if(_session==null||_isolatedRun)return;if(command=="toggle")command=_session.Playing?"pause":"play";
             if(!await _media.Command(command))_status.Text="Diese Aktion wird von der Quelle nicht unterstützt.";await Poll();
         }catch(Exception ex){_status.Text="Wiedergabesteuerung: "+ex.GetType().Name;}finally{_controlBusy=false;}
     }
@@ -318,9 +342,9 @@ internal sealed class RenaissanceWindow : Window
         bool local=_local.FilePath!=null,playing=local?_local.Playing:_session?.Playing==true;
         double pos=local?_local.Position:_clock.At(Stopwatch.GetTimestamp()),dur=local?_local.Duration:_session?.Duration??0;
         if(local&&_experienceHost?.Parent==_body){if(playing!=_lastPlaying){_disc.SetTrack(playing,null,false);_lastPlaying=playing;}_local.Snapshot(_bands);_disc.Tick(dt,playing?_bands:null);}else if(_experienceHost?.Parent==_body)_disc.Tick(dt,null);
-        if(tick-_lastControlsTick>=Stopwatch.Frequency/15){_lastControlsTick=tick;_orbit?.UpdatePlayback(playing,local,local?_ownCover:null,local||(_session!=null&&(playing?_session.CanPause:_session.CanPlay)),!local&&_session?.CanPrev==true,!local&&_session?.CanNext==true);_play.Content=playing?"Ⅱ":"▶";_play.IsEnabled=local||(_session!=null&&(playing?_session.CanPause:_session.CanPlay));_prev.IsEnabled=!local&&_session?.CanPrev==true;_nextButton.IsEnabled=!local&&_session?.CanNext==true;
+        if(tick-_lastControlsTick>=Stopwatch.Frequency/15){_lastControlsTick=tick;_orbit?.UpdatePlayback(playing,local,local?_ownCover:null,local||(_session!=null&&(playing?_session.CanPause:_session.CanPlay)),!local&&_session?.CanPrev==true,!local&&_session?.CanNext==true);_play.Content=playing?"Ⅱ":"▶";AutomationProperties.SetName(_play,playing?"Wiedergabe pausieren":"Wiedergabe starten");_play.IsEnabled=local||(_session!=null&&(playing?_session.CanPause:_session.CanPlay));_prev.IsEnabled=!local&&_session?.CanPrev==true;_nextButton.IsEnabled=!local&&_session?.CanNext==true;
         _seek.IsEnabled=local||_session?.CanSeek==true;
-        if(!_seek.IsMouseCaptureWithin){_updatingSeek=true;_seek.Maximum=Math.Max(1,dur);_seek.Value=Math.Clamp(pos,0,_seek.Maximum);_updatingSeek=false;}
+        if(!_seek.IsMouseCaptureWithin&&!_seekPending){_updatingSeek=true;_seek.Maximum=Math.Max(1,dur);_seek.Value=Math.Clamp(pos,0,_seek.Maximum);_updatingSeek=false;}
         _time.Text=Fmt(pos);_duration.Text=dur>0?Fmt(dur):"—";}if(_experienceHost?.Parent==_body)UpdateLyrics(pos);
     }
     private static string Fmt(double ms)=>TimeSpan.FromMilliseconds(Math.Clamp(ms,0,86400000)).ToString(@"mm\:ss");

@@ -32,10 +32,10 @@ internal sealed class OrbitWindow : Window
     private readonly Action<string> _notice;
     internal OrbitWindow(Window host,Func<string,Task> command,Action<string>? notice=null,string hotkey="Alt+M",double scale=1,bool reducedMotion=false){
         _host=host;_notice=notice??(_=>{});_hotkey=hotkey;_scale=Math.Clamp(scale,.5,1.5);_reducedMotion=reducedMotion;
-        Title="Charli ORBIT";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;AllowsTransparency=true;Background=Brushes.Transparent;ShowInTaskbar=false;Topmost=false;ShowActivated=false;Content=_canvas;
+        Title="Charli ORBIT";System.Windows.Automation.AutomationProperties.SetAutomationId(this,"orbit.window");WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;AllowsTransparency=true;Background=Brushes.Transparent;ShowInTaskbar=false;Topmost=false;ShowActivated=false;Content=_canvas;
         var style=new Style(typeof(Button));
         var template=new ControlTemplate(typeof(Button));var circle=new FrameworkElementFactory(typeof(Border));circle.SetValue(Border.CornerRadiusProperty,new CornerRadius(48));circle.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});circle.SetBinding(Border.BorderBrushProperty,new System.Windows.Data.Binding("BorderBrush"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});circle.SetValue(Border.BorderThicknessProperty,new Thickness(1));
-        var presenter=new FrameworkElementFactory(typeof(ContentPresenter));presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty,HorizontalAlignment.Center);presenter.SetValue(ContentPresenter.VerticalAlignmentProperty,VerticalAlignment.Center);circle.AppendChild(presenter);template.VisualTree=circle;style.Setters.Add(new Setter(Control.TemplateProperty,template));
+        var presenter=new FrameworkElementFactory(typeof(ContentPresenter));presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty,HorizontalAlignment.Center);presenter.SetValue(ContentPresenter.VerticalAlignmentProperty,VerticalAlignment.Center);circle.AppendChild(presenter);template.VisualTree=circle;style.Setters.Add(new Setter(Control.TemplateProperty,template));var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};disabled.Setters.Add(new Setter(UIElement.OpacityProperty,.32));style.Triggers.Add(disabled);var focus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};focus.Setters.Add(new Setter(Control.BorderBrushProperty,Brushes.LightSkyBlue));style.Triggers.Add(focus);var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};hover.Setters.Add(new Setter(Control.BorderBrushProperty,Brushes.LightSteelBlue));style.Triggers.Add(hover);
         var face=new Grid{Width=94,Height=94,IsHitTestVisible=false};
         var record=new Grid{Width=92,Height=92,RenderTransformOrigin=new Point(.5,.5),RenderTransform=_rotation};
         record.Children.Add(new Ellipse{Fill=new RadialGradientBrush(Color.FromRgb(49,56,66),Color.FromRgb(12,17,25))});
@@ -43,11 +43,11 @@ internal sealed class OrbitWindow : Window
         record.Children.Add(_cover);record.Children.Add(new Ellipse{Width=4,Height=4,Fill=Brushes.Black});
         face.Children.Add(record);_disc.Content=face;
         _disc.Style=style;_disc.ToolTip="ORBIT öffnen";System.Windows.Automation.AutomationProperties.SetName(_disc,"ORBIT öffnen oder zurückziehen");
-        _disc.Click+=(_,_)=>SetState(_state==OrbitState.Open?OrbitState.Peek:OrbitState.Open);
+        System.Windows.Automation.AutomationProperties.SetAutomationId(_disc,"orbit.disc");_disc.Click+=(_,_)=>SetState(_state==OrbitState.Open?OrbitState.Peek:OrbitState.Open);
         _canvas.Children.Add(_disc);
         _controls=new[]{Make("‹","Vorheriger Titel","previous",command),Make("▶","Wiedergabe / Pause","toggle",command),Make("›","Nächster Titel","next",command)};
         foreach(var b in _controls){b.Style=style;_canvas.Children.Add(b);}
-        Canvas.SetLeft(_controls[0],5);Canvas.SetTop(_controls[0],28);Canvas.SetLeft(_controls[1],43);Canvas.SetTop(_controls[1],12);Canvas.SetLeft(_controls[2],84);Canvas.SetTop(_controls[2],30);
+        Canvas.SetLeft(_controls[0],7);Canvas.SetTop(_controls[0],18);Canvas.SetLeft(_controls[1],58);Canvas.SetTop(_controls[1],3);Canvas.SetLeft(_controls[2],109);Canvas.SetTop(_controls[2],18);
         MouseEnter+=(_,_)=>{if(_state==OrbitState.Peek)SetState(OrbitState.Open);_idle.Stop();};
         MouseLeave+=(_,_)=>Restart();GotKeyboardFocus+=(_,_)=>_idle.Stop();LostKeyboardFocus+=(_,_)=>Restart();
         _idle.Tick+=(_,_)=>{if(!IsMouseOver&&!IsKeyboardFocusWithin&&!IsMouseCaptureWithin){_idle.Stop();SetState(OrbitState.Peek);}};
@@ -64,7 +64,7 @@ internal sealed class OrbitWindow : Window
     }
     private Button Make(string glyph,string label,string command,Func<string,Task> action){
         var b=new Button{Width=34,Height=34,Content=glyph,ToolTip=label,FontSize=17,Foreground=Brushes.White,Background=new SolidColorBrush(Color.FromRgb(45,58,74)),BorderBrush=Brushes.SlateGray};System.Windows.Automation.AutomationProperties.SetName(b,label);
-        b.Click+=async(_,_)=>{try{await action(command);}finally{Restart();}};return b;
+        System.Windows.Automation.AutomationProperties.SetAutomationId(b,"orbit."+command);b.Click+=async(_,_)=>{try{await action(command);}finally{Restart();}};return b;
     }
     internal bool Rebind(string value){
         uint mods=value switch{"Alt+M"=>1u,"Ctrl+Alt+M" or "Ctrl+Alt+F9" or "Ctrl+Alt+F10" or "Ctrl+Alt+F11"=>3u,"Ctrl+Shift+M"=>6u,_=>0u}; uint vk=value switch{"Ctrl+Alt+F9"=>0x78u,"Ctrl+Alt+F10"=>0x79u,"Ctrl+Alt+F11"=>0x7Au,_=>0x4Du};
@@ -107,12 +107,12 @@ internal sealed class OrbitWindow : Window
         _lastVisible=state;
         if(!IsVisible)Show();
         Place();StartRender();
-        double x=state==OrbitState.Peek?-77:-22,y=state==OrbitState.Peek?130:78;
+        double x=state==OrbitState.Peek?-77:27,y=state==OrbitState.Peek?130:54;
         Animate(Canvas.LeftProperty,x);Animate(Canvas.TopProperty,y);
         for(int i=0;i<_controls.Length;i++){
             var b=_controls[i];b.BeginAnimation(OpacityProperty,null);
             b.Visibility=state==OrbitState.Open?Visibility.Visible:Visibility.Collapsed;b.IsTabStop=state==OrbitState.Open;
-            if(state==OrbitState.Open&&!_reducedMotion){b.Opacity=1;b.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(150)){BeginTime=TimeSpan.FromMilliseconds(i*30)});}
+            b.ClearValue(OpacityProperty);if(state==OrbitState.Open&&!_reducedMotion&&b.IsEnabled){b.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(150)){BeginTime=TimeSpan.FromMilliseconds(i*30),FillBehavior=FillBehavior.Stop});}
         }
         Restart();
     }
