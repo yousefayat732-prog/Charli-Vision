@@ -29,10 +29,15 @@ internal static class ArtworkQa
                 win.QaOpenLocal(Path.Combine(AppContext.BaseDirectory,"RenaissanceAssets","demo.wav"));
                 win.QaApplyOwnArtwork(valid);
                 Check("Actual local window applies owned cover",win.QaOwnArtwork is {IsFrozen:true});
-                var orbit=new OrbitWindow(win,_=>System.Threading.Tasks.Task.CompletedTask);
+                var commands=new System.Collections.Generic.List<string>();
+                var orbit=new OrbitWindow(win,c=>{commands.Add(c);return System.Threading.Tasks.Task.CompletedTask;});
                 try{
                     orbit.UpdatePlayback(true,true,win.QaOwnArtwork,true,false,false);
                     Check("Actual ORBIT receives the selected cover",orbit.QaUsesCover(win.QaOwnArtwork));
+                    Check("Unavailable skips are disabled",!orbit.QaInvokeControl(0)&&!orbit.QaInvokeControl(2));
+                    Check("Play control dispatches toggle",orbit.QaInvokeControl(1)&&commands.Count==1&&commands[0]=="toggle");
+                    orbit.UpdatePlayback(true,true,win.QaOwnArtwork,true,true,true);
+                    Check("Enabled skip controls dispatch correct commands",orbit.QaInvokeControl(0)&&orbit.QaInvokeControl(2)&&commands.Count==3&&commands[1]=="previous"&&commands[2]=="next");
                     orbit.UpdatePlayback(true,true,null,true,false,false);
                     Check("Actual ORBIT clears cover when unavailable",orbit.QaUsesCover(null));
                 }finally{orbit.Close();}

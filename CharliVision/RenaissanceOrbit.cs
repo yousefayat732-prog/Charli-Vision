@@ -128,6 +128,10 @@ internal sealed class OrbitWindow : Window
     }
     internal bool QaRegistered=>_registered;
     internal bool QaUsesCover(BitmapSource? cover)=>ReferenceEquals(_coverBrush.ImageSource,cover);
+    internal bool QaInvokeControl(int index){
+        if(index<0||index>=_controls.Length||!_controls[index].IsEnabled)return false;
+        _controls[index].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));return true;
+    }
     internal string QaState=>_state.ToString();
     internal bool QaRendering=>_rendering;
     internal void QaSet(string state)=>SetState(Enum.Parse<OrbitState>(state));
