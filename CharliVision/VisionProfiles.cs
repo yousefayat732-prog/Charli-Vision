@@ -12,11 +12,11 @@ internal static class VisionProfiles
         bool PerformanceAutopilot, bool AlbumColorsEnabled, string LyricsTextColor, double LyricsScale,
         double VinylScale, double LyricsGlow, double AudioSensitivity, double AudioSmoothing,
         bool LyricsAtmosphereEnabled, double LyricsAtmosphereStrength, bool HighContrastLyrics,
-        double VinylBaseRpm, bool AdaptiveVinylTempoEnabled, string? LyricsAnimationMode = null);
+        double VinylBaseRpm, bool AdaptiveVinylTempoEnabled, string? LyricsAnimationMode = null, bool? HyperPulseEnabled = null);
     internal static Profile Capture(AppSettings s) => new(s.RenderProfile, s.VinylQuality, s.ReducedMotion, s.GamingMode,
         s.PerformanceAutopilot, s.AlbumColorsEnabled, s.LyricsTextColor, s.LyricsScale, s.VinylScale,
         s.LyricsGlow, s.AudioSensitivity, s.AudioSmoothing, s.LyricsAtmosphereEnabled, s.LyricsAtmosphereStrength,
-        s.HighContrastLyrics, s.VinylBaseRpm, s.AdaptiveVinylTempoEnabled, WordMotionCurve.NormalizeMode(s.LyricsAnimationMode));
+        s.HighContrastLyrics, s.VinylBaseRpm, s.AdaptiveVinylTempoEnabled, WordMotionCurve.NormalizeMode(s.LyricsAnimationMode), s.HyperPulseEnabled);
     private static double Limit(double x, double min, double max, double fallback) => double.IsFinite(x) ? Math.Clamp(x,min,max) : fallback;
     internal static void Apply(AppSettings s, Profile p)
     {
@@ -30,6 +30,7 @@ internal static class VisionProfiles
         s.LyricsAtmosphereStrength=Limit(p.LyricsAtmosphereStrength,0,.65,.3); s.HighContrastLyrics=p.HighContrastLyrics;
         s.VinylBaseRpm=Limit(p.VinylBaseRpm,24,52,33.333); s.AdaptiveVinylTempoEnabled=p.AdaptiveVinylTempoEnabled;
         if (p.LyricsAnimationMode != null) s.LyricsAnimationMode=WordMotionCurve.NormalizeMode(p.LyricsAnimationMode);
+        if (p.HyperPulseEnabled.HasValue) s.HyperPulseEnabled = p.HyperPulseEnabled.Value;
     }
     private static string PathFor(string root,int slot)
     {

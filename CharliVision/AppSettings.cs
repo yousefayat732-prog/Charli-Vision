@@ -86,6 +86,8 @@ public sealed class AppSettings
 
 	public double LyricsSpacing { get; set; }
 
+    public bool HyperPulseEnabled { get; set; } = true;
+
 	public double AudioSensitivity { get; set; } = 1.0;
 
 	public double AudioSmoothing { get; set; } = 1.0;

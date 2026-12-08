@@ -30,6 +30,20 @@ public class App : Application
 
 	protected override void OnStartup(StartupEventArgs e)
 	{
+#if !CHARLI_DISTRIBUTION
+        if(e.Args.Length==2 && e.Args[0]=="--fluid-file-qa" && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1") { Shutdown(FluidFileQa.Run(e.Args[1])); return; }
+        if(e.Args.Contains("--fluid-offscreen-qa") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA")=="1") { FluidOffscreenQa.Run(this); return; }
+#endif
+        if (e.Args.Length == 3 && e.Args[0] == "--hyper-pulse-live" && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA") == "1")
+        {
+            HyperPulseLiveQa.Run(e.Args[1], e.Args[2] == "candidate");
+            return;
+        }
+        if (e.Args.Length == 3 && e.Args[0] == "--hyper-pulse-offline" && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA") == "1")
+        {
+            Shutdown(HyperPulseOfflineQa.Run(e.Args[1], e.Args[2] == "candidate"));
+            return;
+        }
         if (e.Args.Contains("--omega-feed-qa") && Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA") == "1")
         {
             string root = SettingsStore.DirectoryPath;

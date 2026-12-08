@@ -21,6 +21,9 @@ internal static class LiveAcceptance
     internal static void Start(Application app)
     {
         if(!Requested)throw new InvalidOperationException("Live QA requires isolated QA data.");
+#if !CHARLI_DISTRIBUTION
+        if(Array.Exists(Environment.GetCommandLineArgs(),x=>x=="--fluid-pair-qa")) { FluidPairQa.Run(app); return; }
+#endif
         var watch=Stopwatch.StartNew();
         var host=new MainWindow { ShowInTaskbar=true, Title="Charli Vision - Live QA" };
         app.MainWindow=host;

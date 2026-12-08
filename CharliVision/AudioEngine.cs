@@ -1,5 +1,6 @@
 using System;
 using NAudio.Dsp;
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 namespace CharliVision;
@@ -39,6 +40,30 @@ public sealed class AudioEngine : IDisposable
     private long _lastAudioStamp;
     private readonly double[] _magnitudes = new double[1024];
 
+    internal Action<long, double, double>? QaCaptureObserver { get; set; }
+    private HyperPulseDsp? _hyper;
+    private volatile bool _hyperPulseEnabled = true;
+
+    public bool HyperPulseEnabled
+    {
+        get => _hyperPulseEnabled;
+        set
+        {
+            if (_hyperPulseEnabled == value) return;
+            lock (_captureGate)
+            {
+                _hyperPulseEnabled = value;
+                _hyper = null;
+                _position = 0;
+                _sumSquares = 0;
+                _autoGain = 1;
+                LastRms = 0;
+                System.Threading.Interlocked.Exchange(ref _lastAudioStamp, 0);
+                lock (_sync) Array.Clear(_levels);
+            }
+        }
+    }
+
 	public double Sensitivity { get; set; } = 1.0;
 
 	public bool Running => _capture != null;
@@ -71,7 +96,11 @@ public sealed class AudioEngine : IDisposable
 		}
 	}
 
-	public void Start()
+	public void Start() => StartCore(null);
+
+    internal void StartForQa(MMDevice endpoint) => StartCore(endpoint);
+
+    private void StartCore(MMDevice? endpoint)
 	{
 		if (_capture != null)
 		{
@@ -79,7 +108,7 @@ public sealed class AudioEngine : IDisposable
 		}
 		try
 		{
-			WasapiLoopbackCapture wasapiLoopbackCapture = new WasapiLoopbackCapture();
+			WasapiLoopbackCapture wasapiLoopbackCapture = endpoint == null ? new WasapiLoopbackCapture() : new WasapiLoopbackCapture(endpoint);
 			_sampleRate = wasapiLoopbackCapture.WaveFormat.SampleRate;
 			UpdateBins();
 			wasapiLoopbackCapture.DataAvailable += CaptureData;
@@ -116,64 +145,89 @@ public sealed class AudioEngine : IDisposable
 
     private void ProcessCaptureData(object? sender, WaveInEventArgs e)
     {
-		if (!ReferenceEquals(sender, _capture)) return;
-        WaveFormat? waveFormat = _capture?.WaveFormat;
-		if (waveFormat == null)
-		{
-			return;
-		}
-		int num = waveFormat.BitsPerSample / 8;
-		int blockAlign = waveFormat.BlockAlign;
-		if (num is < 2 or > 4 || waveFormat.Channels <= 0 || blockAlign < num * waveFormat.Channels)
-		{
-			return;
-		}
-		bool flag = waveFormat.Encoding == WaveFormatEncoding.IeeeFloat || (waveFormat is WaveFormatExtensible waveFormatExtensible && waveFormatExtensible.SubFormat == IeeeFloatSubtype);
-		for (int i = 0; i + blockAlign <= Math.Min(e.BytesRecorded, e.Buffer.Length); i += blockAlign)
-		{
-			float num2 = 0f;
-			for (int j = 0; j < waveFormat.Channels; j++)
-			{
-				int num3 = i + j * num;
-				switch (num)
-				{
-				case 4:
-					num2 += (flag ? BitConverter.ToSingle(e.Buffer, num3) : ((float)BitConverter.ToInt32(e.Buffer, num3) / 2.1474836E+09f));
-					break;
-				case 2:
-					num2 += (float)BitConverter.ToInt16(e.Buffer, num3) / 32768f;
-					break;
-				case 3:
-				{
-					int num4 = e.Buffer[num3] | (e.Buffer[num3 + 1] << 8) | (e.Buffer[num3 + 2] << 16);
-					if ((num4 & 0x800000) != 0)
-					{
-						num4 |= -16777216;
-					}
-					num2 += (float)num4 / 8388608f;
-					break;
-				}
-				}
-			}
-			num2 /= (float)waveFormat.Channels;
-			if (!float.IsFinite(num2))
-			{
-				num2 = 0f;
-			}
-			ProcessMonoSample(num2);
-		}
-	}
+        if (!ReferenceEquals(sender, _capture)) return;
+        WaveFormat? format = _capture?.WaveFormat;
+        if (format == null) return;
+        int bytes = format.BitsPerSample / 8;
+        int channels = format.Channels;
+        int align = format.BlockAlign;
+        if (bytes is < 2 or > 4 || channels is < 1 or > 32 || align < bytes * channels) return;
+        bool ieee = format.Encoding == WaveFormatEncoding.IeeeFloat ||
+            (format is WaveFormatExtensible ext && ext.SubFormat == IeeeFloatSubtype);
+        Span<float> frame = stackalloc float[channels];
+        var observer = QaCaptureObserver;
+        long arrival = observer != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        double blockPeak = 0, blockSquares = 0;
+        int blockSamples = 0;
+        int limit = Math.Min(e.BytesRecorded, e.Buffer.Length);
+        for (int i = 0; i + align <= limit; i += align)
+        {
+            float mono = 0;
+            for (int c = 0; c < channels; c++)
+            {
+                int offset = i + c * bytes;
+                float sample;
+                if (bytes == 4) sample = ieee ? BitConverter.ToSingle(e.Buffer, offset) : BitConverter.ToInt32(e.Buffer, offset) / 2147483648f;
+                else if (bytes == 2) sample = BitConverter.ToInt16(e.Buffer, offset) / 32768f;
+                else
+                {
+                    int raw = e.Buffer[offset] | (e.Buffer[offset + 1] << 8) | (e.Buffer[offset + 2] << 16);
+                    if ((raw & 0x800000) != 0) raw |= unchecked((int)0xff000000);
+                    sample = raw / 8388608f;
+                }
+                frame[c] = float.IsFinite(sample) ? sample : 0;
+                if (observer != null)
+                {
+                    double v = Math.Clamp(frame[c], -1, 1);
+                    blockPeak = Math.Max(blockPeak, Math.Abs(v));
+                    blockSquares += v * v;
+                    blockSamples++;
+                }
+                mono += frame[c];
+            }
+            if (_hyperPulseEnabled) ProcessHyperFrame(frame, format.SampleRate);
+            else ProcessMonoSample(mono / channels);
+        }
+        if (observer != null && blockSamples > 0) observer(arrival, blockPeak, Math.Sqrt(blockSquares / blockSamples));
+    }
+
+    private void ProcessHyperFrame(ReadOnlySpan<float> frame, int rate)
+    {
+        if (_hyper == null || _hyper.Rate != rate || _hyper.Channels != frame.Length)
+            _hyper = new HyperPulseDsp(rate, frame.Length);
+        if (!_hyper.Push(frame, Sensitivity)) return;
+        LastRms = _hyper.LastRms;
+        _autoGain = _hyper.Gain;
+        System.Threading.Interlocked.Exchange(ref _lastAudioStamp, System.Diagnostics.Stopwatch.GetTimestamp());
+        lock (_sync) Array.Copy(_hyper.Levels, _levels, BandCount);
+    }
+
+    // Same per-channel processing as the actual loopback callback.
+    internal void ProcessInterleavedSamplesForTest(float[] samples, int channels, int sampleRate)
+    {
+        if (Running) throw new InvalidOperationException("Synthetic samples require an inactive capture.");
+        if (channels is < 1 or > 32 || samples.Length % channels != 0) throw new ArgumentException("Invalid audio frames");
+        lock (_captureGate)
+        {
+            _sampleRate = sampleRate;
+            if (!_hyperPulseEnabled) UpdateBins();
+            for (int i = 0; i < samples.Length; i += channels)
+            {
+                if (_hyperPulseEnabled) ProcessHyperFrame(samples.AsSpan(i, channels), sampleRate);
+                else
+                {
+                    float mono = 0;
+                    for (int c = 0; c < channels; c++) mono += samples[i + c];
+                    ProcessMonoSample(mono / channels);
+                }
+            }
+        }
+    }
 
 	// The loopback callback and isolated signal tests share the same FFT path.
 	internal void ProcessMonoSamplesForTest(float[] samples, int sampleRate)
 	{
-		if (Running) throw new InvalidOperationException("Synthetic samples require an inactive capture.");
-		lock (_captureGate)
-		{
-			_sampleRate = sampleRate;
-			UpdateBins();
-			foreach (float sample in samples) ProcessMonoSample(sample);
-		}
+        ProcessInterleavedSamplesForTest(samples, 1, sampleRate);
 	}
 
 	private void ProcessMonoSample(float num2)
@@ -252,8 +306,15 @@ public sealed class AudioEngine : IDisposable
 		lock (_sync)
 		{
 			long stamp = System.Threading.Interlocked.Read(ref _lastAudioStamp);
-            if(stamp==0 || System.Diagnostics.Stopwatch.GetElapsedTime(stamp).TotalMilliseconds>300)
-                Array.Clear(destination,0,destination.Length);
+            if (stamp == 0) Array.Clear(destination, 0, destination.Length);
+            else if (_hyperPulseEnabled)
+            {
+                double age = System.Diagnostics.Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
+                double decay = Math.Exp(-Math.Max(0, age - 65) / 95);
+                for (int i = 0; i < BandCount; i++) destination[i] = (float)(_levels[i] * decay);
+            }
+            else if (System.Diagnostics.Stopwatch.GetElapsedTime(stamp).TotalMilliseconds > 300)
+                Array.Clear(destination, 0, destination.Length);
             else Array.Copy(_levels, destination, 92);
 		}
 	}
@@ -285,6 +346,7 @@ public sealed class AudioEngine : IDisposable
         LastRms = 0.0;
         System.Threading.Interlocked.Exchange(ref _lastAudioStamp,0);
 		_autoGain = 1.0;
+        _hyper = null;
 		_position = 0;
 		_sumSquares = 0.0;
 		lock (_sync)

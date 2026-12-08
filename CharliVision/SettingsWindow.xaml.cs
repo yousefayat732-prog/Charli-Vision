@@ -1160,6 +1160,8 @@ public partial class SettingsWindow : Window, IComponentConnector
 			_settings.VinylCenterTransparent = v;
 		}, "Aus = dunkler Vinyl-Mittelpunkt. Das Albumcover bleibt erhalten.");
 		StackPanel parent3 = Card("≋  Audio-Visualizer", "Echte WASAPI-Frequenzdaten mit begrenzter Verstärkung.");
+        Toggle(parent3, "HYPER PULSE", _settings.HyperPulseEnabled, v => _settings.HyperPulseEnabled = v,
+            "Kraftvolle, frequenzgetrennte Audioimpulse. Aus = bisherige weiche Audio-Bewegung. Reduzierte Bewegung hat Vorrang.");
 		Slider(parent3, "Empfindlichkeit", _settings.AudioSensitivity, 0.5, 2.5, 0.1, "×", (double v) =>
 		{
 			_settings.AudioSensitivity = v;

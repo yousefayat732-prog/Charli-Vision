@@ -1336,6 +1336,97 @@ Check("V1.7.10: lyrics text choice survives settings serialization", () => {
 			int bass = Peak(100), mid = Peak(1000), high = Peak(8000);
 			return bass >= 0 && bass < mid && mid < high && high < 92;
 		});
+        Check("HYPER PULSE: stereo antiphase survives per-channel power analysis; Smooth remains available", () =>
+        {
+            using var hyper = new AudioEngine { HyperPulseEnabled = true };
+            using var legacy = new AudioEngine { HyperPulseEnabled = false };
+            var stereo = new float[48000 * 2 / 2];
+            for (int i = 0; i < stereo.Length / 2; i++)
+            {
+                float v = (float)(.177 * Math.Sin(2 * Math.PI * 1000 * i / 48000));
+                stereo[i*2] = v; stereo[i*2+1] = -v;
+            }
+            hyper.ProcessInterleavedSamplesForTest(stereo, 2, 48000);
+            legacy.ProcessInterleavedSamplesForTest(stereo, 2, 48000);
+            return hyper.Snapshot().Max() > .22f && legacy.Snapshot().Max() < .001f;
+        });
+        Check("HYPER PULSE: quiet signal, bounded output and silence recovery across capture rates", () =>
+        {
+            foreach (int rate in new[] {44100,48000,96000})
+            {
+                using var engine = new AudioEngine();
+                var signal = new float[rate / 2];
+                for (int i = 0; i < signal.Length; i++)
+                    signal[i] = (float)(Math.Pow(10,-36.0/20) * Math.Sin(2*Math.PI*1000*i/rate));
+                engine.ProcessMonoSamplesForTest(signal,rate);
+                var levels=engine.Snapshot();
+                if (levels.Max() < .22f || levels.Any(x => !float.IsFinite(x) || x < 0 || x > .94f)) return false;
+                engine.ProcessMonoSamplesForTest(new float[rate],rate);
+                if (engine.Snapshot().Max() > .02f) return false;
+            }
+            return true;
+        });
+        Check("HYPER PULSE: geometry stays within viewport at multiple sizes and offscreen DPI", () =>
+        {
+            for (int i=0;i<720;i++)
+            {
+                double angle=i*Math.PI/360;
+                double quiet=VinylVisual.HyperPulseRadius(angle,0,.7,.3,.2,.3,.4);
+                double loud=VinylVisual.HyperPulseRadius(angle,1,.7,.3,.2,.3,.4);
+                if (quiet < 116 || loud <= quiet || loud > 168) return false;
+            }
+            foreach (var pair in new[] {(Size:260,Dpi:96),(Size:350,Dpi:120),(Size:460,Dpi:144),(Size:520,Dpi:192)})
+            {
+                var visual = new VinylVisual { HyperPulseEnabled = true, Width=pair.Size, Height=pair.Size };
+                visual.Measure(new Size(pair.Size,pair.Size));
+                visual.Arrange(new Rect(0,0,pair.Size,pair.Size));
+                visual.UpdateLayout();
+                visual.SetTrack(true,null,false);
+                var bands=Enumerable.Repeat(.94f,92).ToArray();
+                for(int i=0;i<10;i++) visual.Tick(1.0/60,bands);
+                int px=(int)Math.Ceiling(pair.Size*pair.Dpi/96.0);
+                var bitmap=new RenderTargetBitmap(px,px,pair.Dpi,pair.Dpi,PixelFormats.Pbgra32);
+                var drawing = new DrawingVisual();
+                using (var context = drawing.RenderOpen()) visual.QaDraw(context);
+                bitmap.Render(drawing);
+                if(visual.QaWaveMaxRadius<150 || visual.QaWaveMaxRadius>171)
+                    throw new InvalidOperationException($"Size={pair.Size}, DPI={pair.Dpi}, radius={visual.QaWaveMaxRadius:F3}, actual={visual.ActualWidth:F1}");
+                var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bitmap));
+                Directory.CreateDirectory(SettingsStore.DirectoryPath);
+                using var f=File.Create(Path.Combine(SettingsStore.DirectoryPath,$"hyper-pulse-geometry-{pair.Size}-{pair.Dpi}.png"));
+                enc.Save(f);
+            }
+            return true;
+        });
+        Check("FLUID PULSE: periodic C1 seam, bounded curve and safe small-size fallback", () =>
+        {
+            var ring = new FluidPulseRing();
+            var rng = new Random(41);
+            foreach (double size in new[] { 180d, 350d, 520d })
+            foreach (double dpi in new[] { 1d, 1.5d, 2d })
+            {
+                double safe = FluidPulseRing.SafeLimit(size, size * 1.2, size / 350, dpi, 4);
+                for (int k = 0; k < 100; k++)
+                {
+                    var bands = new float[92];
+                    for (int b = 0; b < bands.Length; b++)
+                        bands[b] = k == 0 ? 0 : k == 1 ? 1 : k == 2 ? (b % 2 == 0 ? 1 : 0) : (float)rng.NextDouble();
+                    if (ring.Build(bands, safe) == null || !ring.VerifyLastCurve(safe)) return false;
+                    if (k == 0 && ring.MaxExtent > 116) return false;
+                }
+            }
+            return ring.Build(new float[92], 110) == null;
+        });
+        Check("HYPER PULSE: audio mode is persisted with appearance profiles", () =>
+        {
+            var settings=new AppSettings();
+            if(!settings.HyperPulseEnabled) return false;
+            settings.HyperPulseEnabled=false;
+            var profile=VisionProfiles.Capture(settings);
+            settings.HyperPulseEnabled=true;
+            VisionProfiles.Apply(settings,profile);
+            return !settings.HyperPulseEnabled;
+        });
 		Check("Liquid flow follows actual audio energy and eases down on pause", () =>
 		{
 			var quiet = new VinylVisual();

@@ -2052,6 +2052,9 @@ public partial class MainWindow : Window, IComponentConnector
 		Vinyl.CenterTransparent = _settings.VinylCenterTransparent;
 		Vinyl.RotationEnabled = _settings.VinylRotationEnabled;
 		Vinyl.SmoothingFactor = _settings.AudioSmoothing;
+        bool hyperPulse = _settings.HyperPulseEnabled && !_settings.ReducedMotion;
+        Vinyl.HyperPulseEnabled = hyperPulse;
+        _audio.HyperPulseEnabled = hyperPulse;
 		_audio.Sensitivity = _settings.AudioSensitivity;
 		string selectedLyricsColor = LyricsTextColorMode.Normalize(_settings.LyricsTextColor);
         _lyricMotion.ConfigureBlack(EffectiveInk(),_chromatic.Tokens.Palette.Accent);

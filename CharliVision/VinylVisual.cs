@@ -102,6 +102,30 @@ public sealed class VinylVisual : FrameworkElement
 	private double _waveAge = 1;
 	private StreamGeometry? _waveGeometry;
 	private StreamGeometry? _waveOutlineGeometry;
+    private bool _waveCachedHyper;
+    private readonly float[] _waveRenderedLevels = new float[Bars];
+    private double _waveRenderedAngle;
+    private readonly FluidPulseRing _fluidRing = new();
+    private double _fluidSafeLimit = -1;
+    private static readonly Geometry HyperWaveClip = CreateHyperWaveClip();
+
+    private static Geometry CreateHyperWaveClip()
+    {
+        var geometry = new GeometryGroup { FillRule = FillRule.EvenOdd };
+        geometry.Children.Add(new EllipseGeometry(new Point(0, 0), 175, 175));
+        geometry.Children.Add(new EllipseGeometry(new Point(0, 0), 108.6, 108.6));
+        geometry.Freeze();
+        return geometry;
+    }
+
+    private bool HyperWaveNeedsRefresh()
+    {
+        bool active = AnySpectrum();
+        if (_waveAge >= 1.0 / 30 && active) return true;
+        for (int i = 0; i < Bars; i++)
+            if (Math.Abs(_display[i] - _waveRenderedLevels[i]) > .014f || (!active && _waveRenderedLevels[i] > .003f)) return true;
+        return false;
+    }
 
 	private readonly TranslateTransform _centerShift = new TranslateTransform();
 
@@ -157,6 +181,8 @@ public sealed class VinylVisual : FrameworkElement
 
 	public double TargetRotationRpm { get; set; } = 33.333;
 
+    public bool HyperPulseEnabled { get; set; } = true;
+
 	public double SmoothingFactor { get; set; } = 1.0;
 
 	public bool CachedMaterialFrozen
@@ -177,6 +203,19 @@ public sealed class VinylVisual : FrameworkElement
 
 	public double LastRenderMs { get; private set; }
 
+    internal Action<long>? QaRendered { get; set; }
+    internal void QaDraw(DrawingContext dc) => OnRender(dc);
+    internal double QaWaveMaxRadius
+    {
+        get
+        {
+            if (HyperPulseEnabled) return _fluidRing.MaxExtent > 0 ? _fluidRing.MaxExtent + _waveGlow.Thickness / 2 : 0;
+            double maximum = 0;
+            foreach (double radius in _waveRadius) maximum = Math.Max(maximum, radius);
+            return maximum + _waveGlow.Thickness / 2;
+        }
+    }
+
 	public int GrooveCount { get; private set; }
 
 	internal static double SpectrumTipRadius(double normalized)
@@ -195,6 +234,18 @@ public sealed class VinylVisual : FrameworkElement
 		double compressed = (1.0 - Math.Exp(-2.0 * level)) / (1.0 - Math.Exp(-2.0));
 		return Math.Clamp(116 + 22 * shape + 14 * compressed, 116, 150);
 	}
+
+    internal static double HyperPulseRadius(double angle, double audio, double phase1, double phase2, double bass, double mids, double highs)
+    {
+        double shape = .5 + (.20 + .08 * bass) * Math.Sin(5 * angle + .45 + phase1)
+            + (.13 + .07 * mids) * Math.Sin(7 * angle + 1.25 - phase2)
+            + .09 * Math.Sin(3 * angle - .7 + phase2)
+            + .035 * highs * Math.Sin(11 * angle + phase1);
+        double idleRadius = 116 + 11 * Math.Clamp(shape, 0, 1);
+        // Keep a minimum 7px radial reserve for stroke/glow in the 350px viewport.
+        double level = double.IsFinite(audio) ? Math.Clamp(audio, 0, 1) : 0;
+        return idleRadius + (168 - idleRadius) * Math.Pow(level, .82);
+    }
 
 	internal double FlowDegrees => _flowAngle * 180.0 / Math.PI;
 	internal double FlowSpeedDegrees => _flowSpeed * 180.0 / Math.PI;
@@ -474,7 +525,7 @@ public sealed class VinylVisual : FrameworkElement
 			UpdateResources(AlbumPalette.Lerp(_from, _target, (double)num6 / 24.0));
 		}
 		_audio = levels != null && levels.Length == 92 ? levels : null;
-		double smooth = Math.Clamp(SmoothingFactor, 0.5, 2.5);
+		double smooth = double.IsFinite(SmoothingFactor) ? Math.Clamp(SmoothingFactor, 0.5, 2.5) : 1;
 		double attack = 1.0 - Math.Exp(-dt / (.036 * smooth));
 		double release = 1.0 - Math.Exp(-dt / (.165 * smooth));
 		for (int i = 0; i < 92; i++)
@@ -490,24 +541,35 @@ public sealed class VinylVisual : FrameworkElement
 				}
 			}
 			double num9 = _display[i];
-			_display[i] = (float)(num9 + (num7 - num9) * (num7 > num9 ? attack : release));
+            double response = num7 > num9 ? attack : release;
+            if (HyperPulseEnabled)
+            {
+                double hz = HyperPulseDsp.BandCenter(i);
+                double tau = num7 > num9 ? (hz < 180 ? .010 : hz > 2500 ? .006 : .008)
+                    : (hz < 180 ? .075 : hz > 2500 ? .045 : .060);
+                response = 1 - Math.Exp(-dt / (tau * smooth));
+            }
+			_display[i] = (float)(num9 + (num7 - num9) * response);
 			if ((double)_display[i] < 0.0003)
 			{
 				_display[i] = 0f;
 			}
 		}
 		double num11 = 0.0;
-		for (int j = 0; j < 12; j++)
+        int bassEnd = HyperPulseEnabled ? 22 : 12;
+        int midEnd = HyperPulseEnabled ? 66 : 56;
+		for (int j = 0; j < bassEnd; j++)
 		{
 			num11 += (double)_display[j];
 		}
-		num11 = (_playing ? Math.Clamp(num11 / 12.0, 0.0, 1.0) : 0.0);
-		_bassEnergy += (num11 - _bassEnergy) * (1.0 - Math.Exp((0.0 - dt) / ((_bassEnergy < num11) ? 0.08 : 0.19)));
+		num11 = (_playing ? Math.Clamp(num11 / bassEnd, 0.0, 1.0) : 0.0);
+        double bassTau = HyperPulseEnabled ? (_bassEnergy < num11 ? .025 : .12) : (_bassEnergy < num11 ? .08 : .19);
+		_bassEnergy += (num11 - _bassEnergy) * (1.0 - Math.Exp(-dt / bassTau));
 		double mids = 0, highs = 0;
-		for (int i = 12; i < 56; i++) mids += _display[i];
-		for (int i = 56; i < Bars; i++) highs += _display[i];
-		mids /= 44; highs /= Bars - 56;
-		double energyAlpha = 1.0 - Math.Exp(-dt / .35);
+		for (int i = bassEnd; i < midEnd; i++) mids += _display[i];
+		for (int i = midEnd; i < Bars; i++) highs += _display[i];
+		mids /= midEnd - bassEnd; highs /= Bars - midEnd;
+		double energyAlpha = 1.0 - Math.Exp(-dt / (HyperPulseEnabled ? .09 : .35));
 		_midEnergy += (mids - _midEnergy) * energyAlpha;
 		_highEnergy += (highs - _highEnergy) * energyAlpha;
 		double energy = Math.Clamp(_bassEnergy * .5 + _midEnergy * .35 + _highEnergy * .15, 0, 1);
@@ -595,7 +657,7 @@ public sealed class VinylVisual : FrameworkElement
 		_drawingScale.ScaleY = num;
 		dc.PushTransform(_centerShift);
 		dc.PushTransform(_drawingScale);
-		DrawSpectrum(dc);
+		DrawSpectrum(dc, num);
 		dc.PushTransform(_recordScale);
 		double num2 = 142.0 + 1.6 * _bassEnergy;
 		dc.DrawEllipse(_ambientHalo, null, new Point(0.0, 0.0), num2, num2);
@@ -647,14 +709,35 @@ public sealed class VinylVisual : FrameworkElement
 		dc.Pop();
 		dc.Pop();
 		LastRenderMs = (double)(Stopwatch.GetTimestamp() - timestamp) * 1000.0 / (double)Stopwatch.Frequency;
+        QaRendered?.Invoke(Stopwatch.GetTimestamp());
 	}
 
-	private void DrawSpectrum(DrawingContext dc)
+	private void DrawSpectrum(DrawingContext dc, double scale)
 	{
+        if (HyperPulseEnabled)
+        {
+            double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            double safe = FluidPulseRing.SafeLimit(ActualWidth, ActualHeight, scale, dpi, _waveGlow.Thickness);
+            bool sameBounds = Math.Abs(safe - _fluidSafeLimit) < .001;
+            if (!_waveCachedHyper || !sameBounds || _waveGeometry == null ||
+                (_waveAge >= 1.0 / 90 && HyperWaveNeedsRefresh()))
+            {
+                _waveGeometry = _fluidRing.Build(_display, safe);
+                _waveOutlineGeometry = _waveGeometry;
+                _waveCachedHyper = true;
+                _fluidSafeLimit = safe;
+                _waveAge = 0;
+                Array.Copy(_display, _waveRenderedLevels, Bars);
+            }
+            if (_waveGeometry != null) DrawCachedWave(dc);
+            return;
+        }
 		// Reuse frozen geometry between audio updates while the disc keeps the
 		// full render cadence. This avoids rebuilding hundreds of curves per frame.
-		if (_waveGeometry != null && _waveOutlineGeometry != null &&
-			(_waveAge < 1.0 / 30.0 || (_waveAge < 1.0 && _flowSpeed < .00005 && !AnySpectrum())))
+		if (_waveGeometry != null && _waveOutlineGeometry != null && _waveCachedHyper == HyperPulseEnabled &&
+			(_waveAge < 1.0 / (HyperPulseEnabled ? 90.0 : 30.0) ||
+             (HyperPulseEnabled && !HyperWaveNeedsRefresh()) ||
+             (_waveAge < 1.0 && _flowSpeed < .00005 && !AnySpectrum())))
 		{
 			DrawCachedWave(dc);
 			return;
@@ -672,7 +755,9 @@ public sealed class VinylVisual : FrameworkElement
 			double x = SmoothSpectrumBand(_display, b);
 			double y = SmoothSpectrumBand(_display, (b + 1) % Bars);
 			double audio = x + (y - x) * f;
-			_waveRadius[i] = LiquidRadius(a - _flowAngle, audio, _wavePhase1, _wavePhase2, _bassEnergy, _midEnergy, _highEnergy);
+			_waveRadius[i] = HyperPulseEnabled
+                ? HyperPulseRadius(a - _flowAngle, audio, _wavePhase1, _wavePhase2, _bassEnergy, _midEnergy, _highEnergy)
+                : LiquidRadius(a - _flowAngle, audio, _wavePhase1, _wavePhase2, _bassEnergy, _midEnergy, _highEnergy);
 		}
 		// A single translucent annulus links the disc and the contour without
 		// radial spokes. EvenOdd keeps the inner disc itself untouched.
@@ -681,13 +766,27 @@ public sealed class VinylVisual : FrameworkElement
 		{
 			context.BeginFigure(new Point(_waveRadius[0] * _waveCos[0], _waveRadius[0] * _waveSin[0]), true, true);
 			for (int i = 1; i < WaveSamples; i++) context.LineTo(new Point(_waveRadius[i] * _waveCos[i], _waveRadius[i] * _waveSin[i]), true, false);
-			const double inner = 108.6;
-			context.BeginFigure(new Point(inner, 0), true, true);
-			context.ArcTo(new Point(-inner, 0), new Size(inner, inner), 0, false, SweepDirection.Clockwise, true, false);
-			context.ArcTo(new Point(inner, 0), new Size(inner, inner), 0, false, SweepDirection.Clockwise, true, false);
+            if (!HyperPulseEnabled)
+            {
+			    const double inner = 108.6;
+			    context.BeginFigure(new Point(inner, 0), true, true);
+			    context.ArcTo(new Point(-inner, 0), new Size(inner, inner), 0, false, SweepDirection.Clockwise, true, false);
+			    context.ArcTo(new Point(inner, 0), new Size(inner, inner), 0, false, SweepDirection.Clockwise, true, false);
+            }
 		}
 		geometry.Freeze();
 		_waveGeometry = geometry;
+        _waveCachedHyper = HyperPulseEnabled;
+        if (HyperPulseEnabled)
+        {
+            // Fixed annular clip plus shared outer contour avoids constructing
+            // and freezing a second geometry on every moving frame.
+            _waveOutlineGeometry = geometry;
+            Array.Copy(_display, _waveRenderedLevels, Bars);
+            _waveRenderedAngle = _flowAngle;
+            DrawCachedWave(dc);
+            return;
+        }
 		var outline = new StreamGeometry();
 		using (var context = outline.Open())
 		{
@@ -699,6 +798,9 @@ public sealed class VinylVisual : FrameworkElement
 		DrawCachedWave(dc);
 	}
 
+    internal static double HyperPulseSpatial(float[] bands, int index) =>
+        bands[(index + Bars - 1) % Bars] * .12 + bands[index] * .76 + bands[(index + 1) % Bars] * .12;
+
 	internal static double SmoothSpectrumBand(float[] bands, int index)
 	{
 		return bands[(index + Bars - 2) % Bars] * .06 + bands[(index + Bars - 1) % Bars] * .24 +
@@ -707,9 +809,11 @@ public sealed class VinylVisual : FrameworkElement
 
 	private void DrawCachedWave(DrawingContext dc)
 	{
+        if (_waveCachedHyper) dc.PushClip(HyperWaveClip);
 		dc.DrawGeometry(_waveFill, null, _waveGeometry);
 		if (_quality != VinylQuality.UltraLight) dc.DrawGeometry(null, _waveGlow, _waveOutlineGeometry);
 		dc.DrawGeometry(null, _waveOutline, _waveOutlineGeometry);
+        if (_waveCachedHyper) dc.Pop();
 	}
 
 	private void DrawCover(DrawingContext dc, BitmapSource? texture, double opacity)
