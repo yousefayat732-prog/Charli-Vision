@@ -30,6 +30,18 @@ internal static class RenaissanceGenesis
         var options=new GenesisOptions(Profile:"Balanced",Device:"cpu",Threads:Math.Clamp(Environment.ProcessorCount/2,1,4),GamingProtection:true,UseCache:false,Separation:"off");
         return await GenesisJobs.Run(options,token=>RunWorker(audio,ownText,language,Models,TimeSpan.FromMinutes(8),token,progress),cancel);
     }
+    internal static string PreferredAsr(string cache,string language){
+        // Selection only; the worker verifies every pinned byte before inference.
+        // An existing but corrupt snapshot is rejected, never silently downgraded.
+        string manifest=Path.Combine(AppContext.BaseDirectory,"LocalAlignment","asr-model-manifest.json");
+        using var doc=JsonDocument.Parse(File.ReadAllBytes(manifest),new JsonDocumentOptions{MaxDepth=12});
+        var model=doc.RootElement.GetProperty("small");
+        string repo=model.GetProperty("repo").GetString()??"";
+        string revision=model.GetProperty("revision").GetString()??"";
+        if(repo!="Systran/faster-whisper-small"||revision.Length!=40||!revision.All(Uri.IsHexDigit))throw new InvalidDataException("Invalid trusted Small manifest.");
+        string path=Path.Combine(cache,"asr-models","models--Systran--faster-whisper-small","snapshots",revision);
+        return Directory.Exists(path)?"small":language=="en"?"tiny.en":"tiny";
+    }
     // Same process supervisor used in production and missing-model/cancellation QA.
     internal static async Task<GenesisResult> RunWorker(string audio,string? ownText,string language,string cache,TimeSpan limit,CancellationToken cancel,IProgress<int>? progress=null)
     {
@@ -47,7 +59,7 @@ internal static class RenaissanceGenesis
             var psi=new ProcessStartInfo(Python){WorkingDirectory=job,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
             foreach(var arg in new[]{"-I","-B","-u",script,"--audio",audio,"--output",output,"--cache",cache,"--language",language})psi.ArgumentList.Add(arg);
             if(ownText!=null){psi.ArgumentList.Add("--lyrics");psi.ArgumentList.Add(text);}
-            else foreach(var arg in new[]{"--model",language=="en"?"tiny.en":"tiny","--profile","Balanced","--threads",Math.Clamp(Environment.ProcessorCount/2,1,4).ToString(System.Globalization.CultureInfo.InvariantCulture),"--device","cpu","--separation","off"})psi.ArgumentList.Add(arg);
+            else foreach(var arg in new[]{"--model",PreferredAsr(cache,language),"--profile","Balanced","--threads",Math.Clamp(Environment.ProcessorCount/2,1,4).ToString(System.Globalization.CultureInfo.InvariantCulture),"--device","cpu","--separation","off"})psi.ArgumentList.Add(arg);
             foreach(string k in new[]{"PYTHONPATH","PYTHONHOME","HF_TOKEN","HUGGING_FACE_HUB_TOKEN","HTTP_PROXY","HTTPS_PROXY","ALL_PROXY"})psi.Environment.Remove(k);
             psi.Environment["HF_HUB_OFFLINE"]="1";psi.Environment["HF_HUB_DISABLE_TELEMETRY"]="1";
             psi.Environment["TRANSFORMERS_OFFLINE"]="1";psi.Environment["CHARLI_GENESIS_OFFLINE"]="1";

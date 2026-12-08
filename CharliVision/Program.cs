@@ -26,6 +26,7 @@ internal static class Program
         if(args.Length==3&&args[0]=="--renaissance-soak-qa"&&Environment.GetEnvironmentVariable("CHARLI_RENAISSANCE_QA")=="1"){var testApp=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};testApp.Startup+=async(_,_)=>{int result=await SoakQa.Run(args[1],args[2]);testApp.Shutdown(result);};Environment.ExitCode=testApp.Run();return;}
         if(args.Length==3&&args[0]=="--renaissance-living-lyrics-qa"&&Environment.GetEnvironmentVariable("CHARLI_RENAISSANCE_QA")=="1"){var testApp=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};testApp.Startup+=async(_,_)=>{int result=await LivingLyricsQa.Run(args[1],args[2]);testApp.Shutdown(result);};Environment.ExitCode=testApp.Run();return;}
         if(args.Length==3&&args[0]=="--renaissance-update-trust-qa"&&Environment.GetEnvironmentVariable("CHARLI_RENAISSANCE_QA")=="1"){Environment.ExitCode=UpdateTrustQa.Run(args[1],args[2]).GetAwaiter().GetResult();return;}
+        if(args.Length==3&&args[0]=="--renaissance-asr-selection-qa"&&Environment.GetEnvironmentVariable("CHARLI_RENAISSANCE_QA")=="1"){Environment.ExitCode=AsrSelectionQa.Run(args[1],args[2]).GetAwaiter().GetResult();return;}
         using var mutex=new Mutex(true,"Local\\CharliVisionRenaissanceV13",out bool owns);
         if(!owns){MessageBox.Show("Renaissance läuft bereits.","Charli Vision");return;}
         try{
