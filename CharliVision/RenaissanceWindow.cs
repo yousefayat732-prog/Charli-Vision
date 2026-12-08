@@ -70,7 +70,11 @@ internal sealed class RenaissanceWindow : Window
     private static Border Card(UIElement content)=>new(){Child=content,Background=Surface,CornerRadius=new CornerRadius(20),BorderBrush=BorderBrushToken,BorderThickness=new Thickness(1),Padding=new Thickness(24)};
     private static string Assets(string name)=>Path.Combine(AppContext.BaseDirectory,"RenaissanceAssets",name);
     internal RenaissanceWindow(bool qa=false,bool isolatedRun=false){_qaMode=qa;_isolatedRun=isolatedRun;if(isolatedRun)_settings=new RenaissanceSettings();RenaissanceTheme.Apply(this); System.Windows.Automation.AutomationProperties.SetName(_play,"Wiedergabe oder Pause");System.Windows.Automation.AutomationProperties.SetName(_prev,"Vorheriger Titel");System.Windows.Automation.AutomationProperties.SetName(_nextButton,"Naechster Titel");System.Windows.Automation.AutomationProperties.SetName(_seek,"Wiedergabeposition");System.Windows.Automation.AutomationProperties.SetName(_sourcePicker,"Medienquelle"); _resolver=new LyricsResolver(new ILyricsProvider[]{_online});_localRequest=_localEpoch.Advance();
-        Title="Charli Vision — Renaissance";Width=1180;Height=740;MinWidth=720;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=BackgroundBrush;FontFamily=new FontFamily("Segoe UI Variable, Segoe UI");Foreground=White;
+        Title="Charli Vision — Renaissance";MinWidth=720;MinHeight=540;
+        // Give the record room on larger monitors while keeping smaller work areas usable.
+        Width=Math.Max(MinWidth,Math.Min(1400,SystemParameters.WorkArea.Width-40));
+        Height=Math.Max(MinHeight,Math.Min(900,SystemParameters.WorkArea.Height-40));
+        WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=BackgroundBrush;FontFamily=new FontFamily("Segoe UI Variable, Segoe UI");Foreground=White;
         var root=new DockPanel{Margin=new Thickness(28)};
         var header=new DockPanel{LastChildFill=true,Margin=new Thickness(0,0,0,20)};
         var brand=new StackPanel();brand.Children.Add(Text("CHARLI",18,true));var v=Text("VISION  /  RENAISSANCE",12);v.Foreground=Accent;brand.Children.Add(v);DockPanel.SetDock(brand,Dock.Left);header.Children.Add(brand);
@@ -301,6 +305,7 @@ internal sealed class RenaissanceWindow : Window
     internal bool QaRendering=>_renderSubscribed;
     private long _qaRenderFrames;
     internal long QaRenderFrames=>_qaRenderFrames;
+    internal double QaRecordDiameter=>Math.Min(_disc.ActualWidth,_disc.ActualHeight)*278.0/350.0;
     internal bool QaLocal=>_local.FilePath!=null;
     internal void QaSetHaloCallback(Action<double,double,double,double,double,double>? callback){
         if(callback==null){_disc.QaRendered=null;return;}
