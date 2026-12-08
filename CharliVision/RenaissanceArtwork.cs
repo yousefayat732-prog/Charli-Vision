@@ -10,6 +10,8 @@ internal static class RenaissanceArtwork
     // User-selected local assets only; cap encoded size, decoded dimensions and output.
     internal static BitmapSource Load(string path){
         if(!Path.IsPathFullyQualified(path)||path.StartsWith(@"\\",StringComparison.Ordinal))throw new InvalidDataException("Local artwork required.");
+        string? root=Path.GetPathRoot(path);
+        if(string.IsNullOrEmpty(root)||new DriveInfo(root).DriveType==DriveType.Network)throw new InvalidDataException("Network artwork is not supported.");
         var file=new FileInfo(path);
         if(!file.Exists||file.Length is <=0 or >8388608||(file.Attributes&FileAttributes.ReparsePoint)!=0||
            !new[]{".png",".jpg",".jpeg"}.Contains(file.Extension,StringComparer.OrdinalIgnoreCase))throw new InvalidDataException("Artwork file not supported.");
