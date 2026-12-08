@@ -68,7 +68,7 @@ internal sealed class MediaBroker : IDisposable
 }
 internal sealed class LocalPlayer : IDisposable
 {
-    private AudioFileReader? _reader;private WaveOutEvent? _output;private AudioEngine? _audio;
+    private AudioFileReader? _reader;private WaveOutEvent? _output;
     private Tap? _tap;
     private long _baseBytes;private float _streamGain=1;
     internal string? FilePath{get;private set;}
@@ -84,8 +84,8 @@ internal sealed class LocalPlayer : IDisposable
         Dispose();try{_reader=new AudioFileReader(path);_streamGain=Math.Clamp(streamGain,0,1);_baseBytes=0;CreateOutput();FilePath=path;_output!.Play();}catch{Dispose();throw;}
     }
     private void CreateOutput(){
-        _audio=new AudioEngine{HyperPulseEnabled=true};
-        _tap=new Tap(_reader!,_audio,_baseBytes,_streamGain);
+        
+        _tap=new Tap(_reader!,_baseBytes,_streamGain);
         _output=new WaveOutEvent{DesiredLatency=80,NumberOfBuffers=3};
         // Explicit float provider: device byte clock and reader byte clock have identical units.
         _output.Init(new SampleToWaveProvider(_tap));
@@ -104,25 +104,26 @@ internal sealed class LocalPlayer : IDisposable
         if(!Playing||_tap==null||_reader==null){Array.Clear(values);return;}
         _tap.At((long)(Position*_reader.WaveFormat.AverageBytesPerSecond/1000),values);
     }
-    private void ReleaseOutput(){_output?.Stop();_output?.Dispose();_output=null;_audio?.Dispose();_audio=null;_tap=null;}
+    private void ReleaseOutput(){_output?.Stop();_output?.Dispose();_output=null;_tap=null;}
     public void Dispose(){ReleaseOutput();_reader?.Dispose();_reader=null;FilePath=null;}
     private sealed class Tap : ISampleProvider{
-        private readonly ISampleProvider _source;private readonly AudioEngine _engine;
+        private readonly ISampleProvider _source;private readonly HyperPulseDsp _dsp;
         private readonly float _gain;private long _bytes;
         private readonly object _gate=new();private const int Capacity=64;
         private readonly float[][] _history=Enumerable.Range(0,Capacity).Select(_=>new float[92]).ToArray();
         private readonly long[] _ends=new long[Capacity];
-        private int _next,_count;private float[] _block=Array.Empty<float>();
-        internal Tap(ISampleProvider source,AudioEngine engine,long start,float gain){_source=source;_engine=engine;_bytes=start;_gain=gain;}
+        private int _next,_count;
+        internal Tap(ISampleProvider source,long start,float gain){_source=source;_dsp=new HyperPulseDsp(source.WaveFormat.SampleRate,source.WaveFormat.Channels);_bytes=start;_gain=gain;}
         public WaveFormat WaveFormat=>_source.WaveFormat;
         public int Read(float[] buffer,int offset,int count){
             int n=_source.Read(buffer,offset,count);
             if(n>0){
-                if(_block.Length!=n)_block=new float[n];
-                Array.Copy(buffer,offset,_block,0,n);
-                _engine.ProcessInterleavedSamplesForTest(_block,WaveFormat.Channels,WaveFormat.SampleRate);
-                _bytes+=n*sizeof(float);
-                lock(_gate){_engine.SnapshotInto(_history[_next]);_ends[_next]=_bytes;_next=(_next+1)%Capacity;_count=Math.Min(Capacity,_count+1);}
+                int channels=WaveFormat.Channels;
+                for(int i=offset;i+channels<=offset+n;i+=channels){
+                    _bytes+=channels*sizeof(float);
+                    if(!_dsp.Push(buffer.AsSpan(i,channels),1))continue;
+                    lock(_gate){Array.Copy(_dsp.Levels,_history[_next],92);_ends[_next]=_bytes;_next=(_next+1)%Capacity;_count=Math.Min(Capacity,_count+1);}
+                }
                 if(_gain!=1)for(int i=offset;i<offset+n;i++)buffer[i]*=_gain;
             }
             return n;

@@ -206,6 +206,9 @@ public sealed class VinylVisual : FrameworkElement
 	public double LastRenderMs { get; private set; }
 
     internal Action<long>? QaRendered { get; set; }
+    internal double QaRenderedBand(double low,double high){
+        double max=0;for(int i=0;i<Bars;i++){double f=HyperPulseDsp.BandCenter(i);if(f>=low&&f<high)max=Math.Max(max,_waveRenderedLevels[i]);}return max;
+    }
     internal void QaDraw(DrawingContext dc) => OnRender(dc);
     internal double QaWaveMaxRadius
     {

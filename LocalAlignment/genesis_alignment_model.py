@@ -29,6 +29,8 @@ def ensure_checkpoint(cache,language):
         if target.resolve()!=target:raise ValueError("Alignment checkpoint path is redirected")
         verify_file(target,entry)
         return target,entry
+    if os.environ.get("CHARLI_GENESIS_OFFLINE") == "1":
+        raise ValueError("Pinned offline alignment model is not installed")
     # Fresh download only when the pinned file does not exist. Invalid existing
     # files are rejected and may be repaired explicitly, not silently trusted.
     tmp=None

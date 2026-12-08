@@ -8,7 +8,7 @@ using System.Windows;
 [assembly: AssemblyCompany("CharliVision")]
 [assembly: AssemblyConfiguration("Release")]
 [assembly: AssemblyFileVersion("13.0.0.0")]
-[assembly: AssemblyInformationalVersion("13.0.0-alpha.2")]
+[assembly: AssemblyInformationalVersion("13.1.0-alpha.1")]
 [assembly: AssemblyProduct("Charli Vision Renaissance")]
 [assembly: AssemblyTitle("Charli Vision Renaissance")]
 [assembly: TargetPlatform("Windows10.0.19041.0")]

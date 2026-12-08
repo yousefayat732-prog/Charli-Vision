@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
@@ -36,6 +37,23 @@ internal static class OrbitQa
             // Register old chord on this QA thread: no foreign registration is removed.
             bool conflict=RegisterHotKey(IntPtr.Zero,921,0x4003,0x78);
             try{Check("Conflict preserves existing registration",conflict&&!orbit.Rebind("Ctrl+Alt+F9")&&orbit.QaRegistered);}finally{if(conflict)UnregisterHotKey(IntPtr.Zero,921);}
+            // Exercise the real RegisterHotKey delivery, not a direct state setter.
+            // Only synthesize a chord while our own QA host is foreground and the
+            // chosen chord is registered to this Orbit. Never release user-held keys.
+            if(rebound&&orbit.QaRegistered){
+                host.Activate();await Task.Delay(150);
+                IntPtr hostHandle=new WindowInteropHelper(host).Handle;
+                bool safe=GetForegroundWindow()==hostHandle&&KeysFree();
+                if(safe){
+                    orbit.QaSet("Peek");await Task.Delay(100);
+                    SendChord();await Task.Delay(250);
+                    Check("OS global hotkey hides ORBIT while own host has focus",orbit.QaState=="Hidden"&&!orbit.IsVisible);
+                    if(GetForegroundWindow()==hostHandle&&KeysFree()){
+                        SendChord();await Task.Delay(350);
+                        Check("OS global hotkey restores prior visible state",orbit.QaState=="Peek"&&orbit.IsVisible);
+                    }else Check("Second global hotkey precondition",false);
+                }else{log.WriteLine("NOT TESTED OS hotkey delivery: QA host not foreground or user keys held");fails++;}
+            }else Check("Global hotkey registration prerequisite",false);
             orbit.QaSet("Open");await Task.Delay(350);
             Check("OPEN controls visible",orbit.QaState=="Open"&&orbit.QaControlsVisible);
             Save(orbit,Path.Combine(output,"orbit-open.png"));
@@ -56,7 +74,7 @@ internal static class OrbitQa
             orbit.Close();orbit=null;
             bool free=RegisterHotKey(IntPtr.Zero,922,0x4003,0x79);if(free)UnregisterHotKey(IntPtr.Zero,922);
             Check("Registered alternate released on close",free);
-            log.WriteLine("Scope: actual HWND, real hotkey registration/rebind, WPF state/timer. No injected global key, physical mouse, Explorer restart or gaming test.");
+            log.WriteLine("Scope: actual HWND, real hotkey registration/rebind, WPF state/timer. Actual OS hotkey delivery with QA host focused when safe; no physical mouse, Explorer restart or gaming test.");
         }catch(Exception e){log.WriteLine("FAIL "+e);fails++;}
         finally{orbit?.Close();host?.Close();}
         log.WriteLine("FAILURES="+fails);return fails==0?0:1;
@@ -66,6 +84,15 @@ internal static class OrbitQa
         bmp.Render(v);var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));using var fs=File.Create(path);enc.Save(fs);
     }
     [StructLayout(LayoutKind.Sequential)]private struct RECT{public int Left,Top,Right,Bottom;}
+    private static bool KeysFree()=>new[]{0x11,0x12,0x10,0x79}.All(k=>(GetAsyncKeyState(k)&0x8000)==0);
+    private static void SendChord(){
+        keybd_event(0x11,0,0,UIntPtr.Zero);keybd_event(0x12,0,0,UIntPtr.Zero);
+        try{keybd_event(0x79,0,0,UIntPtr.Zero);keybd_event(0x79,0,2,UIntPtr.Zero);}
+        finally{keybd_event(0x12,0,2,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);}
+    }
+    [DllImport("user32.dll")]private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")]private static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
     [DllImport("user32.dll")]private static extern bool GetWindowRect(IntPtr h,out RECT rect);
     [DllImport("user32.dll")]private static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);
     [DllImport("user32.dll")]private static extern bool UnregisterHotKey(IntPtr hwnd,int id);

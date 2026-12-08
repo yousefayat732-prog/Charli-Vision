@@ -53,7 +53,11 @@ internal sealed class LrcLibProvider : ILyricsProvider, IDisposable
                 var r=doc.RootElement;
                 if(r.ValueKind!=JsonValueKind.Object)return new("INVALID");
                 string Text(string name)=>r.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??"":"";
-                if(Identity.Normal(Text("trackName"))!=Identity.Normal(track.Title)||Identity.Normal(Text("artistName"))!=Identity.Normal(track.Artist)||Identity.Normal(Text("albumName"))!=Identity.Normal(track.Album)||!r.TryGetProperty("duration",out var duration)||duration.ValueKind!=JsonValueKind.Number||!duration.TryGetDouble(out double seconds)||!double.IsFinite(seconds)||Math.Abs(seconds*1000-track.DurationMs)>2000)return new("AMBIGUOUS");
+                if(!r.TryGetProperty("duration",out var duration)||duration.ValueKind!=JsonValueKind.Number||!duration.TryGetDouble(out double seconds)||!double.IsFinite(seconds)||seconds<=0||seconds>3600)return new("AMBIGUOUS");
+                var query=JsonSerializer.SerializeToElement(new{title=track.Title,artist=track.Artist,album=track.Album,durationMs=(long)Math.Round(track.DurationMs)});
+                var candidates=JsonSerializer.SerializeToElement(new[]{new{id="lrclib",title=Text("trackName"),artist=Text("artistName"),album=Text("albumName"),durationMs=(long)Math.Round(seconds*1000)}});
+                // Provider needs a known matching album, not merely an omitted field.
+                if(string.IsNullOrWhiteSpace(Text("albumName"))||Identity.Resolve(query,candidates)!="lrclib")return new("AMBIGUOUS");
                 var yaml=LocalLyrics.Validate(RenaissanceLyricParsers.Yaml(Text("lyricsfile")),track.DurationMs);
                 var lrc=LocalLyrics.Validate(RenaissanceLyricParsers.Lrc(Text("syncedLyrics")),track.DurationMs);
                 // Provider times and exact metadata are validated structurally; not independent recording/alignment verification.

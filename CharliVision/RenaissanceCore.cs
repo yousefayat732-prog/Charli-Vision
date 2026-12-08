@@ -20,9 +20,18 @@ internal static class Identity
         var matches=new List<string>();bool review=false;
         foreach(var c in candidates.EnumerateArray()){
             if(Normal(Read(query,"title"))==""||Normal(Read(query,"artist"))==""||Normal(Read(query,"title"))!=Normal(Read(c,"title"))||Normal(Read(query,"artist"))!=Normal(Read(c,"artist")))continue;
-            bool conflict=false;
-            foreach(string k in new[]{"isrc","recordingId","providerTrackId","album","language"}){
-                string a=Normal(Read(query,k)),b=Normal(Read(c,k));if(a!=""&&b!=""&&a!=b){conflict=true;break;}
+            bool conflict=false,strongMatch=false;
+            foreach(string k in new[]{"isrc","recordingId","providerTrackId"}){
+                string a=Normal(Read(query,k)),b=Normal(Read(c,k));
+                if(a!=""&&b!=""){if(a!=b){conflict=true;break;}strongMatch=true;}
+            }
+            if(conflict)continue;
+            foreach(string k in new[]{"language","version","disambiguation","album"}){
+                string a=Normal(Read(query,k)),b=Normal(Read(c,k));
+                // Identical recording IDs may occur on more than one release.
+                // All other explicit version/language conflicts still reject.
+                if(k=="album"&&strongMatch)continue;
+                if(a!=""&&b!=""&&a!=b){conflict=true;break;}
             }
             if(conflict)continue;
             long? q=Duration(query),d=Duration(c);

@@ -20,7 +20,7 @@ internal sealed class HyperPulseDsp
     private readonly int[] _low = new int[Bands], _high = new int[Bands];
     internal readonly float[] Levels = new float[Bands];
     private int _write, _filled, _pending, _longCountdown, _longLimit, _shortLimit;
-    private bool _longValid;
+    private bool _longValid; private int _silentSamples;
     private double _sumSquares, _gainDb;
     private static readonly double[] Centers = CreateCenters();
 
@@ -90,7 +90,8 @@ internal sealed class HyperPulseDsp
         LastRms = Math.Sqrt(_sumSquares / (count * (double)_channels)); _sumSquares = 0;
         double dt = count / (double)_rate;
         if (_filled < ShortN) return true;
-        if (LastRms < .00008)
+        _silentSamples = LastRms < .00008 ? Math.Min(LongN, _silentSamples + count) : 0;
+        if (_silentSamples >= LongN)
         {
             // Gate the digital-silence tail without pumping the adaptive reference.
             Array.Clear(_amplitude);
@@ -202,7 +203,8 @@ internal sealed class HyperPulseDsp
             {
                 double u = Math.Max(0, (db + _gainDb + userDb - floor) / 60.0);
                 // Soft, asymptotic knee: no hard clipping or automatic normalization to 1.
-                target = .94 * (1 - Math.Exp(-2.2 * Math.Pow(u, .85)));
+                double relative = Math.Clamp(_amplitude[b] / Math.Max(peak, 1e-12), 0, 1);
+                target = .94 * (1 - Math.Exp(-2.2 * Math.Pow(u, .85))) * (.20 + .80 * Math.Pow(relative, .45));
             }
             _hold[b] = Math.Max(0, _hold[b] - dt);
             if (target >= _held[b] && target > 0)

@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -31,13 +32,14 @@ internal sealed class RenaissanceWindow : Window
     private readonly MediaBroker _media=new(); private readonly LrcLibProvider _online=new(); private readonly LyricsResolver _resolver; private readonly EpochGate _localEpoch=new(); private (long Epoch,CancellationToken Token) _localRequest; private bool _demoLocal;
     private readonly LocalPlayer _local=new();
     private readonly Timeline _clock=new();
-    private readonly RenaissanceSettings _settings=RenaissanceSettings.Load();
+    private RenaissanceSettings _settings=RenaissanceSettings.Load();
     private readonly float[] _bands=new float[92];
     private readonly VinylVisual _disc=new(){HyperPulseEnabled=true,TargetRotationRpm=10};
     private readonly TextBlock _title=Text("Keine Wiedergabe",30,true),_artist=Text("Wähle eine lokale Audiodatei oder eine Windows-Mediensitzung.",14),_tier=Text("UNAVAILABLE",12),_status=Text("Bereit",13),_time=Text("00:00",13),_duration=Text("—",13);
     private readonly TextBlock _previous=Text("",20,true),_current=Text("",25,true),_next=Text("",20,true);
     private readonly Slider _seek=new(){Minimum=0,Maximum=1,VerticalAlignment=VerticalAlignment.Center,IsMoveToPointEnabled=true};
-    private readonly StackPanel _lyrics=new(){VerticalAlignment=VerticalAlignment.Center};
+    private readonly Grid _lyrics=new(){VerticalAlignment=VerticalAlignment.Stretch,ClipToBounds=true};
+    private readonly ScrollViewer _currentScroll=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalContentAlignment=VerticalAlignment.Center};
     private readonly Grid _body=new();
     private readonly Button _play=Button("▶"),_prev=Button("‹"),_nextButton=Button("›");
     private readonly DispatcherTimer _poll=new(){Interval=TimeSpan.FromMilliseconds(350)};
@@ -45,8 +47,8 @@ internal sealed class RenaissanceWindow : Window
     private SessionView? _session;
     private LocalLyrics _result=new();
     private long _lastEpoch=-1,_lastTick;
-    private bool _reading,_closed,_updatingSeek,_lastPlaying,_renderSubscribed,_qaMode; private Grid? _experience;
-    private int _line=-2;
+    private bool _reading,_closed,_updatingSeek,_lastPlaying,_renderSubscribed,_qaMode; private Grid? _experience;private ScrollViewer? _experienceHost;private DockPanel? _experienceLeft;private Border? _experienceRight;private bool _narrow;private bool _isolatedRun;
+    private int _line=-2; private double _lastLyricsPosition=double.NaN;
     private readonly System.Collections.Generic.List<(Run Run,WordTiming Timing,LinearGradientBrush Mask)> _wordRuns=new();
     private readonly ComboBox _sourcePicker=new(){MinWidth=150,MaxWidth=320,Margin=new Thickness(4),MinHeight=36};
     private bool _refreshingSources;private long _lastControlsTick;private bool _controlBusy;
@@ -67,7 +69,7 @@ internal sealed class RenaissanceWindow : Window
     }
     private static Border Card(UIElement content)=>new(){Child=content,Background=Surface,CornerRadius=new CornerRadius(20),BorderBrush=BorderBrushToken,BorderThickness=new Thickness(1),Padding=new Thickness(24)};
     private static string Assets(string name)=>Path.Combine(AppContext.BaseDirectory,"RenaissanceAssets",name);
-    internal RenaissanceWindow(bool qa=false){_qaMode=qa; _resolver=new LyricsResolver(new ILyricsProvider[]{_online});_localRequest=_localEpoch.Advance();
+    internal RenaissanceWindow(bool qa=false,bool isolatedRun=false){_qaMode=qa;_isolatedRun=isolatedRun;if(isolatedRun)_settings=new RenaissanceSettings();RenaissanceTheme.Apply(this); System.Windows.Automation.AutomationProperties.SetName(_play,"Wiedergabe oder Pause");System.Windows.Automation.AutomationProperties.SetName(_prev,"Vorheriger Titel");System.Windows.Automation.AutomationProperties.SetName(_nextButton,"Naechster Titel");System.Windows.Automation.AutomationProperties.SetName(_seek,"Wiedergabeposition");System.Windows.Automation.AutomationProperties.SetName(_sourcePicker,"Medienquelle"); _resolver=new LyricsResolver(new ILyricsProvider[]{_online});_localRequest=_localEpoch.Advance();
         Title="Charli Vision — Renaissance";Width=1180;Height=740;MinWidth=720;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=BackgroundBrush;FontFamily=new FontFamily("Segoe UI Variable, Segoe UI");Foreground=White;
         var root=new DockPanel{Margin=new Thickness(28)};
         var header=new DockPanel{LastChildFill=true,Margin=new Thickness(0,0,0,20)};
@@ -79,7 +81,7 @@ internal sealed class RenaissanceWindow : Window
         _prev.Click+=async(_,_)=>await Control("previous");_play.Click+=async(_,_)=>await Control("toggle");_nextButton.Click+=async(_,_)=>await Control("next");
         controls.Children.Add(_prev);controls.Children.Add(_play);controls.Children.Add(_nextButton);DockPanel.SetDock(controls,Dock.Right);footer.Children.Add(controls);
         DockPanel.SetDock(_duration,Dock.Right);_duration.Margin=new Thickness(12);footer.Children.Add(_duration);DockPanel.SetDock(_time,Dock.Left);_time.Margin=new Thickness(12);footer.Children.Add(_time);footer.Children.Add(_seek);
-        var footerStack=new StackPanel();footerStack.Children.Add(Card(footer));_status.Foreground=Secondary;footerStack.Children.Add(_status);DockPanel.SetDock(footerStack,Dock.Bottom);root.Children.Add(footerStack);
+        var footerStack=new StackPanel();var footerCard=Card(footer);footerCard.Padding=new Thickness(14,8,14,8);footerStack.Children.Add(footerCard);_status.Foreground=Secondary;footerStack.Children.Add(_status);DockPanel.SetDock(footerStack,Dock.Bottom);root.Children.Add(footerStack);
         _seek.PreviewMouseLeftButtonUp+=async(_,_)=>{if(!_updatingSeek){if(_local.FilePath!=null)_local.Seek(_seek.Value);else await _media.Command("seek",_seek.Value);}};
         root.Children.Add(_body);Content=new Border{Child=root,Background=new LinearGradientBrush((Color)ColorConverter.ConvertFromString("#182235"),(Color)ColorConverter.ConvertFromString("#10131A"),new Point(0,.35),new Point(1,1))};
         ApplyProfile();ShowExperience();
@@ -89,15 +91,47 @@ internal sealed class RenaissanceWindow : Window
         if(!qa)Loaded+=async(_,_)=>{await Poll();if(_settings.OrbitEnabled)ShowOrbit();};
     }
     private void ShowExperience(){
-        _body.Children.Clear();_body.ColumnDefinitions.Clear();if(_experience!=null){_body.Children.Add(_experience);RefreshRendering();return;}var exp=new Grid();_experience=exp;exp.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(46,GridUnitType.Star)});exp.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(54,GridUnitType.Star)});
-        var left=new DockPanel{Margin=new Thickness(0,0,20,0)};
+        _body.Children.Clear();_body.ColumnDefinitions.Clear();if(_experience!=null){_body.Children.Add(_experienceHost!);UpdateResponsive();RefreshRendering();return;}var exp=new Grid();_experience=exp;exp.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(46,GridUnitType.Star)});exp.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(54,GridUnitType.Star)});
+        var left=new DockPanel{Margin=new Thickness(0,0,20,0)};_experienceLeft=left;
         var info=new StackPanel();var label=Text("JETZT LÄUFT",12,true);label.Foreground=Secondary;info.Children.Add(label);info.Children.Add(_title);_artist.Foreground=Secondary;info.Children.Add(_artist);
-        var actions=new WrapPanel();var open=Button("Lokale Musik öffnen");open.Click+=(_,_)=>OpenLocal();var demo=Button("Renaissance-Demo");demo.Click+=(_,_)=>OpenDemo();var ext=Button("Windows-Medien");ext.Click+=async(_,_)=>{_localRequest=_localEpoch.Advance();_local.Dispose();RefreshRendering();_result=new();_line=-2;_lastEpoch=-1;await Poll();};actions.Children.Add(open);actions.Children.Add(demo);actions.Children.Add(ext);var lyricsSearch=Button("Online-Lyrics (lokal)");lyricsSearch.Click+=async(_,_)=>await SearchLocalLyrics();actions.Children.Add(lyricsSearch);actions.Children.Add(_sourcePicker);_sourcePicker.SelectionChanged+=async(_,_)=>{if(_refreshingSources)return;_media.Select(_sourcePicker.SelectedIndex<=0?null:_sourcePicker.SelectedItem as string);_session=null;_lastEpoch=-1;_result=new();_line=-2;_clock.Set(0,null,false,1,Stopwatch.GetTimestamp());await Poll();};info.Children.Add(actions);
+        var actions=new WrapPanel();var open=Button("Lokale Musik öffnen");open.Click+=(_,_)=>OpenLocal();var demo=Button("Renaissance-Demo");demo.Click+=(_,_)=>OpenDemo();var ext=Button("Windows-Medien");ext.Click+=async(_,_)=>{_localRequest=_localEpoch.Advance();_local.Dispose();_sourcePicker.IsEnabled=true;RefreshRendering();_result=new();_line=-2;_lastEpoch=-1;await Poll();};actions.Children.Add(open);actions.Children.Add(demo);actions.Children.Add(ext);var lyricsSearch=Button("Online-Lyrics (lokal)");lyricsSearch.Click+=async(_,_)=>await SearchLocalLyrics();actions.Children.Add(lyricsSearch);var genesis=Button("GENESIS");genesis.Click+=async(_,_)=>await OpenGenesis();actions.Children.Add(genesis);actions.Children.Add(_sourcePicker);_sourcePicker.SelectionChanged+=async(_,_)=>{if(_refreshingSources)return;_media.Select(_sourcePicker.SelectedIndex<=0?null:_sourcePicker.SelectedItem as string);_session=null;_lastEpoch=-1;_result=new();_line=-2;_clock.Set(0,null,false,1,Stopwatch.GetTimestamp());await Poll();};var sourceExpander=new Expander{Header="Quelle & Lyrics",Foreground=Secondary,FontSize=13,Content=actions,Margin=new Thickness(0,5,0,0),IsExpanded=false};info.Children.Add(sourceExpander);
         DockPanel.SetDock(info,Dock.Top);left.Children.Add(info);left.Children.Add(_disc);exp.Children.Add(left);
         var right=new DockPanel();var head=Text("LIVING LYRICS",13,true);head.Foreground=Secondary;DockPanel.SetDock(head,Dock.Top);right.Children.Add(head);
         _tier.Foreground=Accent;DockPanel.SetDock(_tier,Dock.Top);right.Children.Add(_tier);
-        _lyrics.Children.Clear();_previous.Foreground=Secondary;_next.Foreground=Secondary;_previous.Margin=_next.Margin=new Thickness(0,18,0,18);_lyrics.Children.Add(_previous);_lyrics.Children.Add(_current);_lyrics.Children.Add(_next);right.Children.Add(_lyrics);
-        var card=Card(right);Grid.SetColumn(card,1);exp.Children.Add(card);_body.Children.Add(exp);_line=-2;RefreshRendering();
+        _lyrics.Children.Clear();_lyrics.RowDefinitions.Clear();
+        _lyrics.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+        _lyrics.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1.7,GridUnitType.Star)});
+        _lyrics.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+        _previous.Foreground=Secondary;_next.Foreground=Secondary;
+        _previous.VerticalAlignment=_next.VerticalAlignment=VerticalAlignment.Center;
+        _previous.TextTrimming=_next.TextTrimming=TextTrimming.CharacterEllipsis;
+        _previous.ClipToBounds=_next.ClipToBounds=true;
+        _previous.Margin=_next.Margin=new Thickness(0,6,0,6);
+        _currentScroll.Content=_current;_current.VerticalAlignment=VerticalAlignment.Center;
+        Grid.SetRow(_previous,0);Grid.SetRow(_currentScroll,1);Grid.SetRow(_next,2);
+        _lyrics.Children.Add(_previous);_lyrics.Children.Add(_currentScroll);_lyrics.Children.Add(_next);right.Children.Add(_lyrics);
+        var card=Card(right);_experienceRight=card;Grid.SetColumn(card,1);exp.Children.Add(card);_experienceHost=new ScrollViewer{Content=exp,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};_body.Children.Add(_experienceHost);_body.SizeChanged+=(_,_)=>UpdateResponsive();_line=-2;UpdateResponsive();RefreshRendering();
+    }
+    private void UpdateResponsive(){
+        if(_experience==null||_experienceHost==null||_experienceLeft==null||_experienceRight==null)return;
+        bool narrow=_body.ActualWidth>0&&_body.ActualWidth<820;
+        if(narrow==_narrow&&_experience.ColumnDefinitions.Count>0)return;
+        _narrow=narrow;_experience.ColumnDefinitions.Clear();_experience.RowDefinitions.Clear();
+        if(narrow){
+            _experience.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            _experience.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            _experience.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            Grid.SetRow(_experienceLeft,0);Grid.SetColumn(_experienceLeft,0);_experienceLeft.Margin=new Thickness(0,0,0,14);_experienceLeft.Height=370;
+            Grid.SetRow(_experienceRight,1);Grid.SetColumn(_experienceRight,0);_experienceRight.MinHeight=320;
+            _experienceHost.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+        }else{
+            _experience.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(46,GridUnitType.Star)});
+            _experience.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(54,GridUnitType.Star)});
+            _experience.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+            Grid.SetRow(_experienceLeft,0);Grid.SetColumn(_experienceLeft,0);_experienceLeft.Margin=new Thickness(0,0,20,0);_experienceLeft.Height=double.NaN;
+            Grid.SetRow(_experienceRight,0);Grid.SetColumn(_experienceRight,1);_experienceRight.MinHeight=0;
+            _experienceHost.VerticalScrollBarVisibility=ScrollBarVisibility.Disabled;
+        }
     }
     private void ShowSettings(){
         _body.Children.Clear();_body.ColumnDefinitions.Clear();RefreshRendering();
@@ -110,21 +144,70 @@ internal sealed class RenaissanceWindow : Window
         bool changing=false;hotkeys.SelectionChanged+=(_,_)=>{if(changing||hotkeys.SelectedItem is not string key)return;if(_orbit!=null&&!_orbit.Rebind(key)){changing=true;hotkeys.SelectedItem=_settings.OrbitHotkey;changing=false;return;}_settings.OrbitHotkey=key;Save();};
         var scale=new Slider{Minimum=.5,Maximum=1.5,TickFrequency=.1,IsSnapToTickEnabled=true,Value=_settings.OrbitScale};panel.Children.Add(Text("ORBIT Größe 50–150 %",14));panel.Children.Add(scale);scale.ValueChanged+=(_,_)=>{_settings.OrbitScale=scale.Value;_orbit?.Configure(scale.Value,_settings.ReducedMotion||_settings.Profile=="Reduced Motion");};scale.PreviewMouseLeftButtonUp+=(_,_)=>Save();scale.LostKeyboardFocus+=(_,_)=>Save();
         panel.Children.Add(Text("Audio & Datenschutz",16,true));panel.Children.Add(Text("Nur selbst ausgewählte lokale Dateien werden analysiert. Externe Windows-Sessions bleiben im Metadatenmodus. Keine Systemmix-Aufnahme und keine KI-Verarbeitung von Streaming-Inhalten.",14));
+                panel.Children.Add(Text("Beta-Einstellungen übernehmen",16,true));
+        panel.Children.Add(Text("Nur kompatible Darstellungswerte. Die Beta wird nicht verändert. Hotkeys, Updates, KI und private Caches bleiben getrennt.",14));
+        var migrate=Button("Vorschau der Übernahme");migrate.Click+=(_,_)=>{
+            try{
+                var plan=RenaissanceMigration.Preview(RenaissanceMigration.BetaSettings,_settings);
+                if(plan.Changes.Length==0){_status.Text="Keine kompatiblen Unterschiede.";return;}
+                if(MessageBox.Show(this,string.Join(Environment.NewLine,plan.Changes),"Darstellung übernehmen?",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+                _settings=RenaissanceMigration.Commit(plan,RenaissanceMigration.BetaSettings,V13Paths.Root);ApplyProfile();ShowSettings();_status.Text="Darstellung übernommen. Rückgängig verfügbar.";
+            }catch(Exception ex){_status.Text="Migration: "+ex.GetType().Name;}
+        };panel.Children.Add(migrate);
+        var rollback=Button("Übernahme rückgängig machen");rollback.IsEnabled=RenaissanceMigration.HasRollback(V13Paths.Root);
+        rollback.Click+=(_,_)=>{try{_settings=RenaissanceMigration.Rollback(V13Paths.Root);ApplyProfile();ShowSettings();_status.Text="Vorherige Renaissance-Einstellungen wiederhergestellt.";}catch(Exception ex){_status.Text="Rollback: "+ex.GetType().Name;}};panel.Children.Add(rollback);
         panel.Children.Add(Text("Integrationen und Updates",16,true));panel.Children.Add(Text("Separater V13-Kanal. Automatische Updates bleiben deaktiviert, bis ein eigener signierter Feed eingerichtet ist.",14));var reset=Button("V13-Darstellung zurücksetzen");reset.Click+=(_,_)=>{_settings.Profile="Hyper";_settings.ReducedMotion=false;ApplyProfile();Save();ShowSettings();};panel.Children.Add(reset);
         _body.Children.Add(Card(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}));
     }
     private void ShowDiagnostics(){
-        _body.Children.Clear();_body.ColumnDefinitions.Clear();RefreshRendering();var p=new StackPanel();p.Children.Add(Text("Diagnose",30,true));p.Children.Add(Text("V13 · isolierter Entwicklungsbuild",16,true));p.Children.Add(Text("App-ID: "+V13Paths.AppId,14));p.Children.Add(Text("Daten und Einstellungen: "+V13Paths.Root,14));p.Children.Add(Text("Renderer: WPF + übernommene FLUID-PULSE-Geometrie",14));p.Children.Add(Text("Media: Windows GSMTC · lokale Datei",14));p.Children.Add(Text("GENESIS und signierte V13-Updates: noch nicht integriert. LRCLIB nur für ausdrücklich freigegebene lokale Tracks.",14));p.Children.Add(Text("Quelle: "+(_local.FilePath!=null?"Lokale Datei":_session?.Source??"Keine Session"),14));_body.Children.Add(Card(p));
+        _body.Children.Clear();_body.ColumnDefinitions.Clear();RefreshRendering();var p=new StackPanel();p.Children.Add(Text("Diagnose",30,true));p.Children.Add(Text("V13 · isolierter Entwicklungsbuild",16,true));p.Children.Add(Text("App-ID: "+V13Paths.AppId,14));p.Children.Add(Text("Daten und Einstellungen: "+V13Paths.Root,14));p.Children.Add(Text("Renderer: WPF + übernommene FLUID-PULSE-Geometrie",14));p.Children.Add(Text("Media: Windows GSMTC · lokale Datei",14));p.Children.Add(Text("GENESIS: "+(RenaissanceGenesis.Ready?"Lokale Offline-Runtime vorhanden":"Runtime fehlt")+" · signierte V13-Updates noch nicht aktiviert. LRCLIB nur für ausdrücklich freigegebene lokale Tracks.",14));p.Children.Add(Text("Quelle: "+(_local.FilePath!=null?"Lokale Datei":_session?.Source??"Keine Session"),14));_body.Children.Add(Card(p));
     }
     private void ApplyProfile(){_disc.HyperPulseEnabled=_settings.Profile!="Balanced";_disc.RotationEnabled=!_settings.ReducedMotion&&_settings.Profile!="Reduced Motion"&&_local.FilePath!=null;_orbit?.Configure(_settings.OrbitScale,_settings.ReducedMotion||_settings.Profile=="Reduced Motion");}
-    private void Save()=>V13Paths.Save("settings.json",_settings);
+    private void Save(){if(!_isolatedRun)V13Paths.Save("settings.json",_settings);}
     private void OpenLocal(){var picker=new OpenFileDialog{Filter="Audio|*.wav;*.mp3;*.flac;*.m4a;*.aac;*.wma",CheckFileExists=true};if(picker.ShowDialog(this)!=true)return;try{OpenPath(picker.FileName,false);}catch(Exception ex){_status.Text="Lokale Datei konnte nicht geöffnet werden: "+ex.GetType().Name;}}
     private void OpenDemo(){try{OpenPath(Assets("demo.wav"),true);}catch(Exception ex){_status.Text="Demo nicht verfügbar: "+ex.GetType().Name;}}
     private void OpenPath(string path,bool demo,float streamGain=1){
-        _localRequest=_localEpoch.Advance();_local.Open(path,streamGain);_demoLocal=demo;_line=-2;_result=new();RefreshRendering();
+        _localRequest=_localEpoch.Advance();_local.Open(path,streamGain);_sourcePicker.IsEnabled=false;_demoLocal=demo;_line=-2;_result=new();RefreshRendering();
         try{_result=demo?LocalLyrics.Demo(Assets("demo_timing.json")):LocalLyrics.FromSidecar(path,_local.Duration);}catch(Exception ex){_status.Text="Lyrics-Import: "+ex.GetType().Name;_result=new();}
         BitmapSource? cover=null;if(demo){var bmp=new BitmapImage();bmp.BeginInit();bmp.UriSource=new Uri(Assets("ARTWORK_1.png"));bmp.CacheOption=BitmapCacheOption.OnLoad;bmp.EndInit();bmp.Freeze();cover=bmp;}
         _ownCover=cover;_title.Text=demo?"Horizont":Path.GetFileNameWithoutExtension(path);_artist.Text=demo?"Originale Designstudie · synthetisches Demo-Audio":"Lokale Datei · eigene Audioquelle";_tier.Text=_result.Tier;_disc.SetPaletteImmediate(cover==null?AlbumPalette.Neutral:AlbumPalette.Analyze(cover));_disc.SetTrack(true,cover,true);_lastPlaying=true;ApplyProfile();_status.Text=demo?"Demo-Wortzeiten sind manuell gesetzt, keine Gesangsausrichtung.":"Lokale Audioanalyse aktiv.";
+    }
+    private CancellationTokenSource? _genesisCancel;
+    private async Task OpenGenesis(){
+        string? path=_local.FilePath;
+        if(path==null||_demoLocal){_status.Text="GENESIS benötigt eine ausdrücklich ausgewählte lokale Audiodatei.";return;}
+        if(!RenaissanceGenesis.Ready){_status.Text="Die isolierte GENESIS-Runtime oder die lokalen Modelle fehlen.";return;}
+        if(_genesisCancel!=null){_genesisCancel.Cancel();return;}
+        var dialog=new Window{Owner=this,Title="GENESIS AI NEXT · Offline",Width=500,Height=440,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=BackgroundBrush,Foreground=White,ResizeMode=ResizeMode.NoResize};
+        RenaissanceTheme.Apply(dialog);var stack=new StackPanel{Margin=new Thickness(24)};
+        stack.Children.Add(Text("Lokale KI-Analyse",24,true));
+        stack.Children.Add(Text("Nur deine eigene oder zur Analyse freigegebene Datei. Kein Streaming-Capture, kein Upload, kein automatischer Modelldownload. CPU/int8, maximal vier Threads; beim Vollbild-Gaming wird die Analyse abgebrochen.",14));
+        var mode=new ComboBox{ItemsSource=new[]{"Transkription (KI-Schätzung)","Alignment mit eigenem Text"},SelectedIndex=0,Margin=new Thickness(0,8,0,8)};stack.Children.Add(mode);
+        var lang=new ComboBox{ItemsSource=new[]{"auto","en","de","es","fr","it","ar"},SelectedIndex=0,Margin=new Thickness(0,8,0,8)};stack.Children.Add(lang);
+        var consent=new CheckBox{Content="Ich darf diese Audiodatei und ggf. den Text lokal verarbeiten.",Foreground=White,Margin=new Thickness(0,10,0,10)};stack.Children.Add(consent);
+        var go=Button("Analyse starten");go.IsEnabled=false;consent.Checked+=(_,_)=>go.IsEnabled=true;consent.Unchecked+=(_,_)=>go.IsEnabled=false;
+        go.Click+=(_,_)=>dialog.DialogResult=true;stack.Children.Add(go);dialog.Content=stack;
+        if(dialog.ShowDialog()!=true)return;
+        string language=lang.SelectedItem as string??"auto";string? ownText=null;
+        if(mode.SelectedIndex==1){
+            if(language!="en"){_status.Text="Aktuell ist nur das englische Alignment-Modell lokal verifiziert. Andere Sprachen können transkribiert werden.";return;}
+            var pick=new OpenFileDialog{Filter="Eigener Liedtext|*.txt",CheckFileExists=true};
+            if(pick.ShowDialog(this)!=true)return;
+            if(new FileInfo(pick.FileName).Length>160000){_status.Text="Textdatei zu groß.";return;}
+            ownText=File.ReadAllText(pick.FileName);
+        }
+        _localRequest=_localEpoch.Advance();var request=_localRequest;
+        using var cts=CancellationTokenSource.CreateLinkedTokenSource(request.Token);_genesisCancel=cts;
+        try{
+            _status.Text="GENESIS analysiert lokal … Klick auf GENESIS bricht ab.";
+            var progress=new Progress<int>(value=>{if(!_closed&&_localEpoch.Accept(request.Epoch))_status.Text=$"GENESIS · {value}% · Klick zum Abbrechen";});
+            var result=await RenaissanceGenesis.Analyze(path,ownText,language,true,cts.Token,progress);
+            if(_closed||!_localEpoch.Accept(request.Epoch))return;
+            if(Rank(_result.Tier)<=1||ownText!=null&&Rank(_result.Tier)<3){_result=result.Lyrics;_line=-2;_tier.Text=_result.Tier;}
+            _status.Text=$"GENESIS · lokale Schätzung · Wortabdeckung {result.Coverage:P0}. Vorhandene bessere Lyrics bleiben erhalten.";
+        }catch(OperationCanceledException){if(!_closed&&_localEpoch.Accept(request.Epoch))_status.Text="GENESIS abgebrochen.";}
+        catch(Exception ex){if(!_closed&&_localEpoch.Accept(request.Epoch))_status.Text="GENESIS: "+ex.GetType().Name+" · Offline-Runtime, Modell, Sprache oder Gaming-Schutz prüfen.";}
+        finally{_genesisCancel=null;}
     }
     private async Task SearchLocalLyrics(){
         string? path=_local.FilePath;
@@ -140,11 +223,18 @@ internal sealed class RenaissanceWindow : Window
             if(!track.Valid){_status.Text="Eindeutige Titel-, Künstler- und Albumdaten fehlen. Lokale Lyrics bleiben erhalten.";return;}
             var outcome=await _resolver.Resolve(track,request.Token);
             if(_closed||!_localEpoch.Accept(request.Epoch))return;
-            if(outcome.Lyrics!=null&&Rank(outcome.Lyrics.Tier)>Rank(_result.Tier)){_result=outcome.Lyrics;_line=-2;_tier.Text=_result.Tier;}
+            if(outcome.Lyrics!=null)TryApplyLyrics(request.Epoch,outcome.Lyrics);
             _status.Text="LRCLIB: "+outcome.Status+" · lokale Lyrics bleiben bei Fehlern erhalten.";
         }catch(OperationCanceledException){}catch(Exception ex){if(!_closed&&_localEpoch.Accept(request.Epoch))_status.Text="Lyrics-Suche: "+ex.GetType().Name;}
     }
-    private static int Rank(string tier)=>tier.Contains("WORD",StringComparison.Ordinal)?3:tier.Contains("LINE",StringComparison.Ordinal)?2:tier=="PLAIN_LYRICS"?1:0;
+    private bool TryApplyLyrics(long epoch,LocalLyrics lyrics){
+        if(_closed||!_localEpoch.Accept(epoch)||Rank(lyrics.Tier)<=Rank(_result.Tier))return false;
+        _result=lyrics;_line=-2;_tier.Text=_result.Tier;UpdateLyrics(_local.Position);return true;
+    }
+    internal async Task<bool> QaApplyDelayedLyrics(Task<LocalLyrics> provider){
+        var request=_localRequest;var result=await provider;return TryApplyLyrics(request.Epoch,result);
+    }
+    private static int Rank(string tier)=>tier.Contains("WORD",StringComparison.Ordinal)?3:tier.Contains("LINE",StringComparison.Ordinal)?2:tier=="LOCAL_AI_ALIGNMENT"?2:tier is "PLAIN_LYRICS" or "ESTIMATED_TRANSCRIPTION"?1:0;
     private async Task Poll(){
         if(_reading||_closed||_local.FilePath!=null)return;_reading=true;
         try{var s=await _media.ReadAsync();if(_closed||_local.FilePath!=null)return;_session=s;
@@ -167,7 +257,7 @@ internal sealed class RenaissanceWindow : Window
         }catch(Exception ex){_status.Text="Wiedergabesteuerung: "+ex.GetType().Name;}finally{_controlBusy=false;}
     }
     private void RefreshRendering(){
-        bool active=!_qaMode&&!_closed&&IsVisible&&WindowState!=WindowState.Minimized&&_local.FilePath!=null&&_experience?.Parent==_body;
+        bool active=!_qaMode&&!_closed&&IsVisible&&WindowState!=WindowState.Minimized&&_local.FilePath!=null&&_experienceHost?.Parent==_body;
         if(active==_renderSubscribed)return;
         _renderSubscribed=active;_lastTick=_motion.ElapsedTicks;
         if(active)CompositionTarget.Rendering+=Render;else CompositionTarget.Rendering-=Render;
@@ -185,31 +275,60 @@ internal sealed class RenaissanceWindow : Window
     internal double QaAngle=>_disc.RotationDegrees;
     internal bool QaRendering=>_renderSubscribed;
     internal bool QaLocal=>_local.FilePath!=null;
+    internal void QaSetHaloCallback(Action<double,double,double,double,double,double>? callback){
+        if(callback==null){_disc.QaRendered=null;return;}
+        _disc.QaRendered=_=>callback(_local.Position,_disc.QaRenderedBand(0,180),_disc.QaRenderedBand(180,2500),_disc.QaRenderedBand(2500,20000),_disc.QaWaveMaxRadius,_disc.LastRenderMs);
+    }
     private void Render(object? sender,EventArgs e){
         if(_closed||WindowState==WindowState.Minimized||!IsVisible){_lastTick=_motion.ElapsedTicks;return;}
         long tick=_motion.ElapsedTicks;double dt=Math.Clamp((tick-_lastTick)/(double)Stopwatch.Frequency,0,.2);_lastTick=tick;
         bool local=_local.FilePath!=null,playing=local?_local.Playing:_session?.Playing==true;
         double pos=local?_local.Position:_clock.At(Stopwatch.GetTimestamp()),dur=local?_local.Duration:_session?.Duration??0;
-        if(local&&_experience?.Parent==_body){if(playing!=_lastPlaying){_disc.SetTrack(playing,null,false);_lastPlaying=playing;}_local.Snapshot(_bands);_disc.Tick(dt,playing?_bands:null);}else if(_experience?.Parent==_body)_disc.Tick(dt,null);
+        if(local&&_experienceHost?.Parent==_body){if(playing!=_lastPlaying){_disc.SetTrack(playing,null,false);_lastPlaying=playing;}_local.Snapshot(_bands);_disc.Tick(dt,playing?_bands:null);}else if(_experienceHost?.Parent==_body)_disc.Tick(dt,null);
         if(tick-_lastControlsTick>=Stopwatch.Frequency/15){_lastControlsTick=tick;_orbit?.UpdatePlayback(playing,local,local?_ownCover:null,local||(_session!=null&&(playing?_session.CanPause:_session.CanPlay)),!local&&_session?.CanPrev==true,!local&&_session?.CanNext==true);_play.Content=playing?"Ⅱ":"▶";_play.IsEnabled=local||(_session!=null&&(playing?_session.CanPause:_session.CanPlay));_prev.IsEnabled=!local&&_session?.CanPrev==true;_nextButton.IsEnabled=!local&&_session?.CanNext==true;
         _seek.IsEnabled=local||_session?.CanSeek==true;
         if(!_seek.IsMouseCaptureWithin){_updatingSeek=true;_seek.Maximum=Math.Max(1,dur);_seek.Value=Math.Clamp(pos,0,_seek.Maximum);_updatingSeek=false;}
-        _time.Text=Fmt(pos);_duration.Text=dur>0?Fmt(dur):"—";}if(_experience?.Parent==_body)UpdateLyrics(pos);
+        _time.Text=Fmt(pos);_duration.Text=dur>0?Fmt(dur):"—";}if(_experienceHost?.Parent==_body)UpdateLyrics(pos);
     }
     private static string Fmt(double ms)=>TimeSpan.FromMilliseconds(Math.Clamp(ms,0,86400000)).ToString(@"mm\:ss");
+    private bool MotionReduced=>_settings.ReducedMotion||_settings.Profile=="Reduced Motion"||!SystemParameters.ClientAreaAnimation;
     private void UpdateLyrics(double pos){
-        var lines=_result.Lines;int i=Array.FindLastIndex(lines,l=>l.Start<=pos&&pos<l.End);
-        if(i!=_line){_line=i;_wordRuns.Clear();_current.Inlines.Clear();_previous.Text=i>0?lines[i-1].Text:"";_next.Text=i>=0&&i+1<lines.Length?lines[i+1].Text:"";
+        var lines=_result.Lines;
+        bool plain=_result.Tier=="PLAIN_LYRICS";
+        int i=plain&&lines.Length>0?0:Array.FindLastIndex(lines,l=>l.Start<=pos&&pos<l.End);
+        bool jump=!double.IsFinite(_lastLyricsPosition)||Math.Abs(pos-_lastLyricsPosition)>350||pos<_lastLyricsPosition-20;
+        _lastLyricsPosition=pos;
+        if(i!=_line){
+            int old=_line;_line=i;_wordRuns.Clear();_current.Inlines.Clear();
+            _current.BeginAnimation(OpacityProperty,null);_current.Opacity=1;
+            _previous.Visibility=_next.Visibility=plain?Visibility.Collapsed:Visibility.Visible;
+            Grid.SetRow(_currentScroll,plain?0:1);Grid.SetRowSpan(_currentScroll,plain?3:1);
+            _currentScroll.ScrollToTop();
+            _previous.Text=!plain&&i>0?lines[i-1].Text:"";
+            _next.Text=!plain&&i>=0&&i+1<lines.Length?lines[i+1].Text:"";
+            _current.FlowDirection=FlowDirection.LeftToRight;
             if(i<0){_current.Text=lines.Length==0?"Keine synchronisierten Lyrics":" ";return;}
-            if(_result.Tier=="PLAIN_LYRICS"){_current.Text=string.Join("\n",lines.Select(x=>x.Text));return;}
-            var line=lines[i];_current.FlowDirection=RightToLeft(line.Text)?FlowDirection.RightToLeft:FlowDirection.LeftToRight;if(line.Words.Length==0){_current.Text=line.Text;return;}
-            foreach(var word in line.Words){var run=new Run(word.Text){Foreground=Secondary};_current.Inlines.Add(run);if(_result.Tier.StartsWith("DEMO",StringComparison.Ordinal))_current.Inlines.Add(new Run(" "));_wordRuns.Add((run,word,WordMask(word.Text)));}
+            if(plain){_current.Text=string.Join("\n",lines.Select(x=>x.Text));_current.FlowDirection=RightToLeft(_current.Text)?FlowDirection.RightToLeft:FlowDirection.LeftToRight;return;}
+            var line=lines[i];_current.FlowDirection=RightToLeft(line.Text)?FlowDirection.RightToLeft:FlowDirection.LeftToRight;
+            if(line.Words.Length==0)_current.Text=line.Text;
+            else foreach(var word in line.Words){var run=new Run(word.Text){Foreground=Secondary};_current.Inlines.Add(run);if(_result.Tier.StartsWith("DEMO",StringComparison.Ordinal))_current.Inlines.Add(new Run(" "));_wordRuns.Add((run,word,WordMask(word.Text)));}
+            if(!MotionReduced&&!jump&&old>=0&&i==old+1)
+                _current.BeginAnimation(OpacityProperty,new DoubleAnimation(.72,1,TimeSpan.FromMilliseconds(140)){FillBehavior=FillBehavior.Stop,EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}});
         }
         foreach(var (run,w,g) in _wordRuns){
             double f=Math.Clamp((pos-w.Start)/(w.End-w.Start),0,1);
-            if(f<=0){if(run.Foreground!=Secondary)run.Foreground=Secondary;}else if(f>=1){if(run.Foreground!=White)run.Foreground=White;}else{g.GradientStops[1].Offset=f;g.GradientStops[2].Offset=f;if(run.Foreground!=g)run.Foreground=g;}
+            if(MotionReduced){if(run.Foreground!=(f>=1?White:Secondary))run.Foreground=f>=1?White:Secondary;}
+            else if(f<=0){if(run.Foreground!=Secondary)run.Foreground=Secondary;}
+            else if(f>=1){if(run.Foreground!=White)run.Foreground=White;}
+            else{g.GradientStops[1].Offset=f;g.GradientStops[2].Offset=f;if(run.Foreground!=g)run.Foreground=g;}
         }
     }
+    internal void QaSetLyrics(LocalLyrics lyrics,double position){_result=lyrics;_tier.Text=lyrics.Tier;_line=-2;_lastLyricsPosition=double.NaN;UpdateLyrics(position);}
+    internal void QaLyricClock(double position)=>UpdateLyrics(position);
+    internal void QaScrollLyricsIntoView()=>_experienceHost?.ScrollToEnd();
+    internal double QaOuterScroll=>_experienceHost?.VerticalOffset??0;
+    internal void QaReducedMotion(bool reduced){_settings.ReducedMotion=reduced;ApplyProfile();if(reduced){_current.BeginAnimation(OpacityProperty,null);_current.Opacity=1;}}
+    internal (int Words,int GradientWords,double FirstProgress,bool Rtl,double Height,bool Animated,bool Plain) QaLyricsState=>(_wordRuns.Count,_wordRuns.Count(x=>x.Run.Foreground==x.Mask),_wordRuns.Count==0?-1:_wordRuns[0].Mask.GradientStops[1].Offset,_current.FlowDirection==FlowDirection.RightToLeft,_currentScroll.ActualHeight,_current.HasAnimatedProperties,Grid.GetRowSpan(_currentScroll)==3);
     internal void QaDemo(double position,float[] levels){
         _title.Text="Horizont";_artist.Text="Originale Designstudie · synthetisches Demo-Audio";_result=LocalLyrics.Demo(Assets("demo_timing.json"));_tier.Text=_result.Tier;_line=-2;
         var bmp=new BitmapImage();bmp.BeginInit();bmp.UriSource=new Uri(Assets("ARTWORK_1.png"));bmp.CacheOption=BitmapCacheOption.OnLoad;bmp.EndInit();bmp.Freeze();
