@@ -825,7 +825,7 @@ public partial class SettingsWindow : Window, IComponentConnector
         if(_alignmentBusy)return;
         if(!repair&&LocalAlignmentService.TryGetConfig(out _)){Status("Eine funktionierende Runtime ist bereits konfiguriert.");return;}
         if(System.Windows.MessageBox.Show(this,"Python und KI-Pakete sowie zwei Sprachmodelle lokal installieren? Mehrere GB Download und Speicher sind erforderlich.","GENESIS Setup",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
-        string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision","GenesisRuntime-"+Guid.NewGuid().ToString("N"));
+        string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision.Renaissance.Data","GenesisRuntime-"+Guid.NewGuid().ToString("N"));
         string config=Path.Combine(SettingsStore.DirectoryPath,"alignment-engine.json");
         _alignmentBusy=true;using var cts=new CancellationTokenSource();_alignmentCancel=cts;
         try
@@ -873,7 +873,7 @@ public partial class SettingsWindow : Window, IComponentConnector
         if(_alignmentBusy)return;
         if(!LocalAlignmentService.TryGetConfig(out var env)||env==null){Status("Zuerst KI-Runtime installieren.",true);return;}
         if(System.Windows.MessageBox.Show(this,"Optionale NVIDIA CUDA-12-Bibliotheken herunterladen (ca. 1 GB)? Keine Treiberänderung.","GENESIS GPU",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
-        string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision","GenesisCuda12");
+        string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision.Renaissance.Data","GenesisCuda12");
         if(Directory.Exists(root)){Status("CUDA-Verzeichnis bereits vorhanden. GPU-Inferenz muss separat getestet werden.");return;}
         _alignmentBusy=true;using var cts=new CancellationTokenSource();_alignmentCancel=cts;
         try

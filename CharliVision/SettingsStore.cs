@@ -11,7 +11,7 @@ public static class SettingsStore
 	public static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
 		ResolveProfileName());
 
-	private static string ResolveProfileName() { if (Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA") != "1") return "CharliVision"; var slot = Environment.GetEnvironmentVariable("CHARLI_VISION_QA_SLOT"); return "CharliVision-Reconstructed-QA" + (slot != null && System.Text.RegularExpressions.Regex.IsMatch(slot, @"\A[A-Za-z0-9-]{1,32}\z") ? "-" + slot : ""); }
+	private static string ResolveProfileName() { if (Environment.GetEnvironmentVariable("CHARLI_VISION_RECON_QA") != "1") return "CharliVision.Renaissance"; var slot = Environment.GetEnvironmentVariable("CHARLI_VISION_QA_SLOT"); return "CharliVision-Renaissance-QA" + (slot != null && System.Text.RegularExpressions.Regex.IsMatch(slot, @"\A[A-Za-z0-9-]{1,32}\z") ? "-" + slot : ""); }
     public static readonly string FilePath = Path.Combine(DirectoryPath, "settings.json");
 
 	private static readonly object SaveGate = new();

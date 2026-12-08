@@ -1,0 +1,144 @@
+{
+  "description": "Original written demo, synthetic author-assigned times, not an actual singing alignment.",
+  "durationMs": 8000,
+  "lines": [
+    {
+      "text": "Wir treiben durch die Nacht",
+      "startMs": 0,
+      "endMs": 2000,
+      "words": [
+        {
+          "text": "Wir",
+          "startMs": 80,
+          "endMs": 353
+        },
+        {
+          "text": "treiben",
+          "startMs": 353,
+          "endMs": 844
+        },
+        {
+          "text": "durch",
+          "startMs": 844,
+          "endMs": 1226
+        },
+        {
+          "text": "die",
+          "startMs": 1226,
+          "endMs": 1499
+        },
+        {
+          "text": "Nacht",
+          "startMs": 1499,
+          "endMs": 1881
+        }
+      ]
+    },
+    {
+      "text": "Licht fällt leise auf das Meer",
+      "startMs": 2000,
+      "endMs": 4000,
+      "words": [
+        {
+          "text": "Licht",
+          "startMs": 2080,
+          "endMs": 2421
+        },
+        {
+          "text": "fällt",
+          "startMs": 2421,
+          "endMs": 2762
+        },
+        {
+          "text": "leise",
+          "startMs": 2762,
+          "endMs": 3103
+        },
+        {
+          "text": "auf",
+          "startMs": 3103,
+          "endMs": 3346
+        },
+        {
+          "text": "das",
+          "startMs": 3346,
+          "endMs": 3589
+        },
+        {
+          "text": "Meer",
+          "startMs": 3589,
+          "endMs": 3881
+        }
+      ]
+    },
+    {
+      "text": "Jeder Klang trägt uns nach vorn",
+      "startMs": 4000,
+      "endMs": 6000,
+      "words": [
+        {
+          "text": "Jeder",
+          "startMs": 4080,
+          "endMs": 4412
+        },
+        {
+          "text": "Klang",
+          "startMs": 4412,
+          "endMs": 4744
+        },
+        {
+          "text": "trägt",
+          "startMs": 4744,
+          "endMs": 5076
+        },
+        {
+          "text": "uns",
+          "startMs": 5076,
+          "endMs": 5313
+        },
+        {
+          "text": "nach",
+          "startMs": 5313,
+          "endMs": 5597
+        },
+        {
+          "text": "vorn",
+          "startMs": 5597,
+          "endMs": 5881
+        }
+      ]
+    },
+    {
+      "text": "Bis der Morgen neu beginnt",
+      "startMs": 6000,
+      "endMs": 8000,
+      "words": [
+        {
+          "text": "Bis",
+          "startMs": 6080,
+          "endMs": 6361
+        },
+        {
+          "text": "der",
+          "startMs": 6361,
+          "endMs": 6642
+        },
+        {
+          "text": "Morgen",
+          "startMs": 6642,
+          "endMs": 7092
+        },
+        {
+          "text": "neu",
+          "startMs": 7092,
+          "endMs": 7373
+        },
+        {
+          "text": "beginnt",
+          "startMs": 7373,
+          "endMs": 7879
+        }
+      ]
+    }
+  ]
+}

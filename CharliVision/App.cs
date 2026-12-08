@@ -219,7 +219,7 @@ public class App : Application
             string report=Path.Combine(SettingsStore.DirectoryPath,"genesis-runtime-qa.txt");
             try
             {
-                string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision","GenesisCleanQA-"+Guid.NewGuid().ToString("N"));
+                string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision.Renaissance.Data","GenesisCleanQA-"+Guid.NewGuid().ToString("N"));
                 string config=Path.Combine(root,"qa-config","alignment-engine.json");
                 Directory.CreateDirectory(SettingsStore.DirectoryPath);
                 File.WriteAllText(report,"RUNNING "+root);

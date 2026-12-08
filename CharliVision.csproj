@@ -8,7 +8,7 @@
     <UseWindowsForms>True</UseWindowsForms>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>12.6.5</Version>
+    <Version>13.0.0-alpha.1</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <PropertyGroup>
@@ -64,4 +64,4 @@
   <ItemGroup><Content Include="LocalAlignment\genesis_runtime_policy.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><Content Include="LocalAlignment\genesis_audio_input.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><None Update="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
-</Project>
+<ItemGroup><Content Include="RenaissanceAssets\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup></Project>

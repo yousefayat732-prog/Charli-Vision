@@ -109,7 +109,7 @@ internal static class GenesisTranscription
                 if(options.Live)psi.ArgumentList.Add("--live");
                 if(options.Device=="cuda")
                 {
-                    string gpu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision","GenesisCuda12");
+                    string gpu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CharliVision.Renaissance.Data","GenesisCuda12");
                     await GenesisCudaIntegrity.VerifyAsync(gpu,token);
                     psi.Environment["PATH"]=gpu+Path.PathSeparator+(psi.Environment.TryGetValue("PATH",out var oldPath)?oldPath:"");
                 }

@@ -92,7 +92,9 @@ public sealed class VinylVisual : FrameworkElement
 	private readonly double[] _waveRadius = new double[WaveSamples];
 	private Brush _waveFill = Brushes.Transparent;
 	private Pen _waveOutline = PenFor(Colors.DeepSkyBlue, 1.0);
-	private Pen _waveGlow = PenFor(Color.FromArgb(32, 0, 190, 255), 3.2);
+	private Pen _renaissanceDetail = PenFor(Color.FromArgb(110,168,199,221), 1.0);
+    private Pen _renaissanceCore = PenFor(Color.FromArgb(110,168,199,221), 1.0);
+    private Pen _waveGlow = PenFor(Color.FromArgb(32, 0, 190, 255), 3.2);
 	private double _flowAngle;
 	private double _flowSpeed;
 	private double _wavePhase1;
@@ -495,7 +497,7 @@ public sealed class VinylVisual : FrameworkElement
 	{
 		dt = (double.IsFinite(dt) ? Math.Max(0.0, dt) : 0.0);
 		_waveAge += dt;
-		double num = (double.IsFinite(TargetRotationRpm) ? Math.Clamp(TargetRotationRpm, 24.0, 52.0) : 33.333);
+		double num = (double.IsFinite(TargetRotationRpm) ? Math.Clamp(TargetRotationRpm, 8.0, 52.0) : 33.333);
 		double num2 = ((_playing && RotationEnabled) ? (num * 6.0) : 0.0);
 		double num3;
 		if (_playing)
@@ -609,9 +611,9 @@ public sealed class VinylVisual : FrameworkElement
 		Color wave = AlbumPalette.Mix(accent, p.Highlight, 0.24);
 		var flowBrush = new LinearGradientBrush(Color.FromArgb(24, accent.R, accent.G, accent.B), Color.FromArgb(42, p.Secondary.R, p.Secondary.G, p.Secondary.B), new Point(0, 0), new Point(1, 1));
 		flowBrush.Freeze();
-		_waveFill = flowBrush;
+		_waveFill = Brushes.Transparent;
 		_waveOutline = PenFor(Color.FromArgb(225, wave.R, wave.G, wave.B), 1.0);
-		_waveGlow = PenFor(Color.FromArgb(28, accent.R, accent.G, accent.B), 4.0);
+		_waveGlow = PenFor(Color.FromArgb(40, accent.R, accent.G, accent.B), 6.0); _waveOutline = PenFor(Color.FromArgb(145, wave.R, wave.G, wave.B), 3.2); _renaissanceDetail = PenFor(Color.FromArgb(225,p.Highlight.R,p.Highlight.G,p.Highlight.B), 1.25); _renaissanceCore = PenFor(Color.FromArgb(90,accent.R,accent.G,accent.B), .8);
 		Color color2 = AlbumPalette.Mix(Color.FromRgb(14, 15, 20), accent, 0.09);
 		_body = Radial(new GradientStop(Color.FromRgb(50, 51, 59), 0.0), new GradientStop(Color.FromRgb(26, 27, 35), 0.31), new GradientStop(Color.FromRgb(14, 15, 22), 0.65), new GradientStop(color2, 0.88), new GradientStop(Color.FromRgb(7, 8, 12), 1.0));
 		_reflection = new LinearGradientBrush(new GradientStopCollection
@@ -809,10 +811,10 @@ public sealed class VinylVisual : FrameworkElement
 
 	private void DrawCachedWave(DrawingContext dc)
 	{
-        if (_waveCachedHyper) dc.PushClip(HyperWaveClip);
+        if (_waveCachedHyper) { dc.PushClip(HyperWaveClip); dc.DrawEllipse(null,_renaissanceCore,new Point(0,0),115,115); }
 		dc.DrawGeometry(_waveFill, null, _waveGeometry);
 		if (_quality != VinylQuality.UltraLight) dc.DrawGeometry(null, _waveGlow, _waveOutlineGeometry);
-		dc.DrawGeometry(null, _waveOutline, _waveOutlineGeometry);
+		dc.DrawGeometry(null, _waveOutline, _waveOutlineGeometry); if (_waveCachedHyper) dc.DrawGeometry(null,_renaissanceDetail,_waveOutlineGeometry);
         if (_waveCachedHyper) dc.Pop();
 	}
 
