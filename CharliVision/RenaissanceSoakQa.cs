@@ -51,7 +51,23 @@ internal static class SoakQa
             {
                 double elapsed=timer.Elapsed.TotalSeconds;bool stress=elapsed<stressEnd;
                 if(closed||File.Exists(Path.Combine(output,"STOP"))){report.WriteLine("INTERRUPTED requested or window closed at "+elapsed.ToString("F1"));return 2;}
-                if(ProtectedFullscreenOnTestDisplay()){report.WriteLine("INTERRUPTED fullscreen on test display or display unknown at "+elapsed.ToString("F1"));return 2;}
+                bool QaPauseRequested()=>Environment.GetEnvironmentVariable("CHARLI_SOAK_PAUSE_TEST")=="1"&&File.Exists(Path.Combine(output,"QA_PAUSE"));
+                if(ProtectedFullscreenOnTestDisplay()||QaPauseRequested()){
+                    // Preserve the process and completed active-time evidence without
+                    // rendering over a fullscreen application on the test display.
+                    timer.Stop();var pause=Stopwatch.StartNew();bool resumePlayback=win.QaPlaying;
+                    if(resumePlayback)win.QaPauseOrResume();
+                    win.QaOrbitTransition("Hidden");win.Hide();
+                    report.WriteLine("PAUSED fullscreen on test display or display unknown; active seconds="+elapsed.ToString("F1"));
+                    do{
+                        await Task.Delay(500);
+                        if(closed||File.Exists(Path.Combine(output,"STOP"))){report.WriteLine("INTERRUPTED while paused");return 2;}
+                    }while(ProtectedFullscreenOnTestDisplay()||QaPauseRequested());
+                    win.Show();if(resumePlayback&&!win.QaPlaying)win.QaPauseOrResume();
+                    win.QaOrbitTransition("Peek");
+                    report.WriteLine("RESUMED after fullscreen pause wall seconds="+pause.Elapsed.TotalSeconds.ToString("F1"));
+                    timer.Start();continue;
+                }
                 if(!stress&& !stressComplete){stressComplete=true;report.WriteLine("STRESS_COMPLETE actual elapsed="+elapsed.ToString("F1")+" cycles="+cycles);}
                 if(elapsed>=nextTrack)
                 {
@@ -94,7 +110,7 @@ internal static class SoakQa
             // absence of every leak, network/device transition or suspend issue.
             bool bounded=change<=50;
             report.WriteLine("MEMORY_GUARD "+(bounded?"PASS":"FAIL")+" (median growth <=50 MiB)");
-            report.WriteLine("Synthetic test lyrics verify renderer state, not actual vocal alignment; GPU requires separately recorded OS telemetry.");
+            report.WriteLine("Synthetic test lyrics verify renderer state, not actual vocal alignment; GPU requires separately recorded OS telemetry. Any fullscreen pauses are excluded from active duration and must be considered separately in stability review.");
             report.WriteLine("Remaining R27 evidence: external network/device changes, suspend/resume and integrated worker interruptions were not forced by this run.");
             return bounded?0:1;
         }catch(Exception e){report.WriteLine("FAIL "+e.GetType().Name+": "+e.Message);return 1;}
