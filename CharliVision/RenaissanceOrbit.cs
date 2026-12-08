@@ -23,7 +23,7 @@ internal sealed class OrbitWindow : Window
     private readonly Button[] _controls;
     private readonly DispatcherTimer _idle=new(){Interval=TimeSpan.FromSeconds(3)};
     private HwndSource? _source;private DesktopLayer? _layer;
-    private bool _registered,_closing,_rendering,_playing,_reducedMotion;
+    private bool _registered,_closing,_rendering,_playing,_reducedMotion,_gamingSuppressed;
     private int _hotkeyId=130;private string _hotkey;private double _scale;
     private double _angle;private long _angleAnchor=Stopwatch.GetTimestamp();
     private readonly RotateTransform _rotation=new();
@@ -101,9 +101,11 @@ internal sealed class OrbitWindow : Window
         SetWindowPos(_source.Handle,IntPtr.Zero,area.Left,area.Bottom-pixels,pixels,pixels,0x0004|0x0010);
         _layer?.QueuePlacement();
     }
+    internal void SetGamingSuppressed(bool suppressed){if(_closing||_gamingSuppressed==suppressed)return;_gamingSuppressed=suppressed;SetState(_state);}
+    internal void RefreshOcclusion(){if(_closing||_gamingSuppressed||_state==OrbitState.Hidden||!IsVisible){StopRender();return;}if(_layer?.IsFullyOccluded()==true)StopRender();else StartRender();}
     private void SetState(OrbitState state){
         if(_closing)return;_state=state;_idle.Stop();
-        if(state==OrbitState.Hidden){StopRender();Hide();return;}
+        if(state==OrbitState.Hidden||_gamingSuppressed){StopRender();Hide();return;}
         _lastVisible=state;
         if(!IsVisible)Show();
         Place();StartRender();
@@ -134,6 +136,7 @@ internal sealed class OrbitWindow : Window
     }
     internal string QaState=>_state.ToString();
     internal bool QaRendering=>_rendering;
+    internal bool QaSuppressed=>_gamingSuppressed;
     internal void QaSet(string state)=>SetState(Enum.Parse<OrbitState>(state));
     internal bool QaControlsVisible=>Array.TrueForAll(_controls,b=>b.Visibility==Visibility.Visible);
     [DllImport("user32.dll")]private static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);

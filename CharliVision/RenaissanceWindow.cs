@@ -74,7 +74,7 @@ internal sealed class RenaissanceWindow : Window
         if(name!=null)AutomationProperties.SetName(element,name);
     }
     private readonly DispatcherTimer _seekCommit=new(){Interval=TimeSpan.FromMilliseconds(120)};
-    private bool _seekPending;
+    private bool _seekPending,_gamingProtected;
     private readonly DispatcherTimer _settingsCommit=new(){Interval=TimeSpan.FromMilliseconds(250)};
     private async Task CommitSeek(){
         _seekCommit.Stop();
@@ -113,7 +113,7 @@ internal sealed class RenaissanceWindow : Window
         _seek.LostMouseCapture+=(_,_)=>{if(_seekPending)_seekCommit.Start();};
         root.Children.Add(_body);Content=new Border{Child=root,Background=new LinearGradientBrush((Color)ColorConverter.ConvertFromString("#182235"),(Color)ColorConverter.ConvertFromString("#10131A"),new Point(0,.35),new Point(1,1))};
         ApplyProfile();ShowExperience();
-        _poll.Tick+=async(_,_)=>{await Poll();if(!_renderSubscribed)Render(null,EventArgs.Empty);RefreshOrbit();};if(!qa)_poll.Start();
+        _poll.Tick+=async(_,_)=>{if(!_isolatedRun)SetGamingProtection(DisplayProbe.FullscreenForeground());await Poll();if(!_renderSubscribed)Render(null,EventArgs.Empty);RefreshOrbit();};if(!qa)_poll.Start();
         if(!qa){IsVisibleChanged+=(_,_)=>RefreshRendering();StateChanged+=(_,_)=>RefreshRendering();}
         Closed+=(_,_)=>{_closed=true;if(_settingsCommit.IsEnabled){_settingsCommit.Stop();Save();}_seekCommit.Stop();_poll.Stop();CompositionTarget.Rendering-=Render;_orbit?.Close();_localEpoch.Dispose();_local.Dispose();_media.Dispose();_online.Dispose();};
         if(!qa)Loaded+=async(_,_)=>{await Poll();if(_settings.OrbitEnabled)ShowOrbit();};
@@ -301,13 +301,20 @@ internal sealed class RenaissanceWindow : Window
             if(!await _media.Command(command))_status.Text="Diese Aktion wird von der Quelle nicht unterstützt.";await Poll();
         }catch(Exception ex){_status.Text="Wiedergabesteuerung: "+ex.GetType().Name;}finally{_controlBusy=false;}
     }
+    private void SetGamingProtection(bool active){if(_gamingProtected==active)return;_gamingProtected=active;RefreshRendering();_orbit?.SetGamingSuppressed(active);if(active)_genesisCancel?.Cancel();}
+    internal void QaSetGamingProtection(bool active){if(!_isolatedRun)throw new InvalidOperationException("Isolated QA required");SetGamingProtection(active);}
+    internal bool QaAnalysisEnabled=>_local.AnalysisEnabled;
+    internal double QaAudioAnalysisPeak{get{var values=new float[92];_local.Snapshot(values);return values.Max();}}
+    internal bool QaOrbitVisible=>_orbit?.IsVisible==true;
+    internal bool QaOrbitRendering=>_orbit?.QaRendering==true;
     private void RefreshRendering(){
-        bool active=!_qaMode&&!_closed&&IsVisible&&WindowState!=WindowState.Minimized&&_local.FilePath!=null&&_experienceHost?.Parent==_body;
-        if(active==_renderSubscribed)return;
+        bool active=!_qaMode&&!_closed&&!_gamingProtected&&IsVisible&&WindowState!=WindowState.Minimized&&_local.FilePath!=null&&_experienceHost?.Parent==_body;
+        _local.SetAnalysisEnabled(active||_qaMode);if(active==_renderSubscribed)return;
         _renderSubscribed=active;_lastTick=_motion.ElapsedTicks;
         if(active)CompositionTarget.Rendering+=Render;else CompositionTarget.Rendering-=Render;
     }
     private void RefreshOrbit(){
+        _orbit?.SetGamingSuppressed(_gamingProtected);if(!_isolatedRun)_orbit?.RefreshOcclusion();
         bool local=_local.FilePath!=null,playing=local?_local.Playing:_session?.Playing==true;
         _orbit?.UpdatePlayback(playing,local,local?_ownCover:null,local||(_session!=null&&(playing?_session.CanPause:_session.CanPlay)),!local&&_session?.CanPrev==true,!local&&_session?.CanNext==true);
     }
@@ -341,11 +348,11 @@ internal sealed class RenaissanceWindow : Window
         long tick=_motion.ElapsedTicks;double dt=Math.Clamp((tick-_lastTick)/(double)Stopwatch.Frequency,0,.2);_lastTick=tick;
         bool local=_local.FilePath!=null,playing=local?_local.Playing:_session?.Playing==true;
         double pos=local?_local.Position:_clock.At(Stopwatch.GetTimestamp()),dur=local?_local.Duration:_session?.Duration??0;
-        if(local&&_experienceHost?.Parent==_body){if(playing!=_lastPlaying){_disc.SetTrack(playing,null,false);_lastPlaying=playing;}_local.Snapshot(_bands);_disc.Tick(dt,playing?_bands:null);}else if(_experienceHost?.Parent==_body)_disc.Tick(dt,null);
+        if(!_gamingProtected&&local&&_experienceHost?.Parent==_body){if(playing!=_lastPlaying){_disc.SetTrack(playing,null,false);_lastPlaying=playing;}_local.Snapshot(_bands);_disc.Tick(dt,playing?_bands:null);}else if(!_gamingProtected&&_experienceHost?.Parent==_body)_disc.Tick(dt,null);
         if(tick-_lastControlsTick>=Stopwatch.Frequency/15){_lastControlsTick=tick;_orbit?.UpdatePlayback(playing,local,local?_ownCover:null,local||(_session!=null&&(playing?_session.CanPause:_session.CanPlay)),!local&&_session?.CanPrev==true,!local&&_session?.CanNext==true);_play.Content=playing?"Ⅱ":"▶";AutomationProperties.SetName(_play,playing?"Wiedergabe pausieren":"Wiedergabe starten");_play.IsEnabled=local||(_session!=null&&(playing?_session.CanPause:_session.CanPlay));_prev.IsEnabled=!local&&_session?.CanPrev==true;_nextButton.IsEnabled=!local&&_session?.CanNext==true;
         _seek.IsEnabled=local||_session?.CanSeek==true;
         if(!_seek.IsMouseCaptureWithin&&!_seekPending){_updatingSeek=true;_seek.Maximum=Math.Max(1,dur);_seek.Value=Math.Clamp(pos,0,_seek.Maximum);_updatingSeek=false;}
-        _time.Text=Fmt(pos);_duration.Text=dur>0?Fmt(dur):"—";}if(_experienceHost?.Parent==_body)UpdateLyrics(pos);
+        _time.Text=Fmt(pos);_duration.Text=dur>0?Fmt(dur):"—";}if(!_gamingProtected&&_experienceHost?.Parent==_body)UpdateLyrics(pos);
     }
     private static string Fmt(double ms)=>TimeSpan.FromMilliseconds(Math.Clamp(ms,0,86400000)).ToString(@"mm\:ss");
     private bool MotionReduced=>_settings.ReducedMotion||_settings.Profile=="Reduced Motion"||!SystemParameters.ClientAreaAnimation;
@@ -394,5 +401,5 @@ internal sealed class RenaissanceWindow : Window
         _seek.Maximum=8000;_seek.Value=position;_time.Text=Fmt(position);_duration.Text="00:08";UpdateLyrics(position);_status.Text="QA · synthetisches Demo, keine Gesangsausrichtung";
     }
     internal void QaNavigate(string page){if(page=="settings")ShowSettings();else if(page=="diagnostics")ShowDiagnostics();else ShowExperience();}
-    internal string QaCurrentLine=>string.Concat(_current.Inlines.OfType<Run>().Select(x=>x.Text));    private void ShowOrbit(){if(_orbit!=null)return;_orbit=new OrbitWindow(this,async c=>await Control(c),s=>_status.Text=s,_settings.OrbitHotkey,_settings.OrbitScale,_settings.ReducedMotion||_settings.Profile=="Reduced Motion");_orbit.Closed+=(_,_)=>_orbit=null;_orbit.Show();}
+    internal string QaCurrentLine=>string.Concat(_current.Inlines.OfType<Run>().Select(x=>x.Text));    private void ShowOrbit(){if(_orbit!=null)return;_orbit=new OrbitWindow(this,async c=>await Control(c),s=>_status.Text=s,_settings.OrbitHotkey,_settings.OrbitScale,_settings.ReducedMotion||_settings.Profile=="Reduced Motion");_orbit.Closed+=(_,_)=>_orbit=null;_orbit.Show();_orbit.SetGamingSuppressed(_gamingProtected);}
 }

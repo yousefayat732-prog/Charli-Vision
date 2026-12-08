@@ -70,9 +70,11 @@ internal sealed class LocalPlayer : IDisposable
 {
     private AudioFileReader? _reader;private WaveOutEvent? _output;
     private Tap? _tap;
-    private long _baseBytes;private float _streamGain=1;
+    private long _baseBytes;private float _streamGain=1;private bool _analysisEnabled=true;
     internal string? FilePath{get;private set;}
     internal bool Playing=>_output?.PlaybackState==PlaybackState.Playing;
+    internal bool AnalysisEnabled=>_analysisEnabled;
+    internal void SetAnalysisEnabled(bool enabled){_analysisEnabled=enabled;_tap?.SetEnabled(enabled);}
     internal double Duration=>_reader?.TotalTime.TotalMilliseconds??0;
     internal double Position{
         get{
@@ -85,7 +87,7 @@ internal sealed class LocalPlayer : IDisposable
     }
     private void CreateOutput(){
         
-        _tap=new Tap(_reader!,_baseBytes,_streamGain);
+        _tap=new Tap(_reader!,_baseBytes,_streamGain);_tap.SetEnabled(_analysisEnabled);
         _output=new WaveOutEvent{DesiredLatency=80,NumberOfBuffers=3};
         // Explicit float provider: device byte clock and reader byte clock have identical units.
         _output.Init(new SampleToWaveProvider(_tap));
@@ -107,7 +109,7 @@ internal sealed class LocalPlayer : IDisposable
     private void ReleaseOutput(){_output?.Stop();_output?.Dispose();_output=null;_tap=null;}
     public void Dispose(){ReleaseOutput();_reader?.Dispose();_reader=null;FilePath=null;}
     private sealed class Tap : ISampleProvider{
-        private readonly ISampleProvider _source;private readonly HyperPulseDsp _dsp;
+        private readonly ISampleProvider _source;private HyperPulseDsp _dsp;private int _enabled=1;private bool _wasEnabled=true;
         private readonly float _gain;private long _bytes;
         private readonly object _gate=new();private const int Capacity=64;
         private readonly float[][] _history=Enumerable.Range(0,Capacity).Select(_=>new float[92]).ToArray();
@@ -115,20 +117,28 @@ internal sealed class LocalPlayer : IDisposable
         private int _next,_count;
         internal Tap(ISampleProvider source,long start,float gain){_source=source;_dsp=new HyperPulseDsp(source.WaveFormat.SampleRate,source.WaveFormat.Channels);_bytes=start;_gain=gain;}
         public WaveFormat WaveFormat=>_source.WaveFormat;
+        internal void SetEnabled(bool value)=>System.Threading.Volatile.Write(ref _enabled,value?1:0);
         public int Read(float[] buffer,int offset,int count){
             int n=_source.Read(buffer,offset,count);
             if(n>0){
-                int channels=WaveFormat.Channels;
-                for(int i=offset;i+channels<=offset+n;i+=channels){
-                    _bytes+=channels*sizeof(float);
-                    if(!_dsp.Push(buffer.AsSpan(i,channels),1))continue;
-                    lock(_gate){Array.Copy(_dsp.Levels,_history[_next],92);_ends[_next]=_bytes;_next=(_next+1)%Capacity;_count=Math.Min(Capacity,_count+1);}
+                if(System.Threading.Volatile.Read(ref _enabled)==0){
+                    _bytes+=n*sizeof(float);
+                    if(_wasEnabled){lock(_gate){_next=_count=0;}_wasEnabled=false;}
+                }else{
+                    if(!_wasEnabled){_dsp=new HyperPulseDsp(WaveFormat.SampleRate,WaveFormat.Channels);_wasEnabled=true;}
+                    int channels=WaveFormat.Channels;
+                    for(int i=offset;i+channels<=offset+n;i+=channels){
+                        _bytes+=channels*sizeof(float);
+                        if(!_dsp.Push(buffer.AsSpan(i,channels),1))continue;
+                        lock(_gate){Array.Copy(_dsp.Levels,_history[_next],92);_ends[_next]=_bytes;_next=(_next+1)%Capacity;_count=Math.Min(Capacity,_count+1);}
+                    }
                 }
                 if(_gain!=1)for(int i=offset;i<offset+n;i++)buffer[i]*=_gain;
             }
             return n;
         }
         internal void At(long bytes,float[] dest){
+            if(System.Threading.Volatile.Read(ref _enabled)==0){Array.Clear(dest);return;}
             lock(_gate){
                 for(int age=0;age<_count;age++){int i=(_next-1-age+Capacity)%Capacity;if(_ends[i]<=bytes){Array.Copy(_history[i],dest,92);return;}}
                 Array.Clear(dest);
