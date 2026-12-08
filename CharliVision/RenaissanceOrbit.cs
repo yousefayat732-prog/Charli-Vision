@@ -127,6 +127,7 @@ internal sealed class OrbitWindow : Window
         return IntPtr.Zero;
     }
     internal bool QaRegistered=>_registered;
+    internal bool QaUsesCover(BitmapSource? cover)=>ReferenceEquals(_coverBrush.ImageSource,cover);
     internal string QaState=>_state.ToString();
     internal bool QaRendering=>_rendering;
     internal void QaSet(string state)=>SetState(Enum.Parse<OrbitState>(state));

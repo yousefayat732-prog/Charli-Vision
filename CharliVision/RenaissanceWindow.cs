@@ -94,7 +94,7 @@ internal sealed class RenaissanceWindow : Window
         _body.Children.Clear();_body.ColumnDefinitions.Clear();if(_experience!=null){_body.Children.Add(_experienceHost!);UpdateResponsive();RefreshRendering();return;}var exp=new Grid();_experience=exp;exp.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(46,GridUnitType.Star)});exp.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(54,GridUnitType.Star)});
         var left=new DockPanel{Margin=new Thickness(0,0,20,0)};_experienceLeft=left;
         var info=new StackPanel();var label=Text("JETZT LÄUFT",12,true);label.Foreground=Secondary;info.Children.Add(label);info.Children.Add(_title);_artist.Foreground=Secondary;info.Children.Add(_artist);
-        var actions=new WrapPanel();var open=Button("Lokale Musik öffnen");open.Click+=(_,_)=>OpenLocal();var demo=Button("Renaissance-Demo");demo.Click+=(_,_)=>OpenDemo();var ext=Button("Windows-Medien");ext.Click+=async(_,_)=>{_localRequest=_localEpoch.Advance();_local.Dispose();_sourcePicker.IsEnabled=true;RefreshRendering();_result=new();_line=-2;_lastEpoch=-1;await Poll();};actions.Children.Add(open);actions.Children.Add(demo);actions.Children.Add(ext);var lyricsSearch=Button("Online-Lyrics (lokal)");lyricsSearch.Click+=async(_,_)=>await SearchLocalLyrics();actions.Children.Add(lyricsSearch);var genesis=Button("GENESIS");genesis.Click+=async(_,_)=>await OpenGenesis();actions.Children.Add(genesis);actions.Children.Add(_sourcePicker);_sourcePicker.SelectionChanged+=async(_,_)=>{if(_refreshingSources)return;_media.Select(_sourcePicker.SelectedIndex<=0?null:_sourcePicker.SelectedItem as string);_session=null;_lastEpoch=-1;_result=new();_line=-2;_clock.Set(0,null,false,1,Stopwatch.GetTimestamp());await Poll();};var sourceExpander=new Expander{Header="Quelle & Lyrics",Foreground=Secondary,FontSize=13,Content=actions,Margin=new Thickness(0,5,0,0),IsExpanded=false};info.Children.Add(sourceExpander);
+        var actions=new WrapPanel();var open=Button("Lokale Musik öffnen");open.Click+=(_,_)=>OpenLocal();var demo=Button("Renaissance-Demo");demo.Click+=(_,_)=>OpenDemo();var art=Button("Eigenes Cover auswählen");art.Click+=(_,_)=>ChooseOwnArtwork();actions.Children.Add(art);var ext=Button("Windows-Medien");ext.Click+=async(_,_)=>{_localRequest=_localEpoch.Advance();_local.Dispose();_sourcePicker.IsEnabled=true;RefreshRendering();_result=new();_line=-2;_lastEpoch=-1;await Poll();};actions.Children.Add(open);actions.Children.Add(demo);actions.Children.Add(ext);var lyricsSearch=Button("Online-Lyrics (lokal)");lyricsSearch.Click+=async(_,_)=>await SearchLocalLyrics();actions.Children.Add(lyricsSearch);var genesis=Button("GENESIS");genesis.Click+=async(_,_)=>await OpenGenesis();actions.Children.Add(genesis);actions.Children.Add(_sourcePicker);_sourcePicker.SelectionChanged+=async(_,_)=>{if(_refreshingSources)return;_media.Select(_sourcePicker.SelectedIndex<=0?null:_sourcePicker.SelectedItem as string);_session=null;_lastEpoch=-1;_result=new();_line=-2;_clock.Set(0,null,false,1,Stopwatch.GetTimestamp());await Poll();};var sourceExpander=new Expander{Header="Quelle & Lyrics",Foreground=Secondary,FontSize=13,Content=actions,Margin=new Thickness(0,5,0,0),IsExpanded=false};info.Children.Add(sourceExpander);
         DockPanel.SetDock(info,Dock.Top);left.Children.Add(info);left.Children.Add(_disc);exp.Children.Add(left);
         var right=new DockPanel();var head=Text("LIVING LYRICS",13,true);head.Foreground=Secondary;DockPanel.SetDock(head,Dock.Top);right.Children.Add(head);
         _tier.Foreground=Accent;DockPanel.SetDock(_tier,Dock.Top);right.Children.Add(_tier);
@@ -166,6 +166,23 @@ internal sealed class RenaissanceWindow : Window
     private void Save(){if(!_isolatedRun)V13Paths.Save("settings.json",_settings);}
     private void OpenLocal(){var picker=new OpenFileDialog{Filter="Audio|*.wav;*.mp3;*.flac;*.m4a;*.aac;*.wma",CheckFileExists=true};if(picker.ShowDialog(this)!=true)return;try{OpenPath(picker.FileName,false);}catch(Exception ex){_status.Text="Lokale Datei konnte nicht geöffnet werden: "+ex.GetType().Name;}}
     private void OpenDemo(){try{OpenPath(Assets("demo.wav"),true);}catch(Exception ex){_status.Text="Demo nicht verfügbar: "+ex.GetType().Name;}}
+    private void ChooseOwnArtwork(){
+        if(_local.FilePath==null){_status.Text="Wähle zuerst eine lokale Audiodatei aus.";return;}
+        var picker=new OpenFileDialog{Title="Eigenes oder zur Darstellung freigegebenes Cover auswählen",Filter="Bilder|*.png;*.jpg;*.jpeg",CheckFileExists=true};
+        if(picker.ShowDialog(this)!=true)return;
+        try{
+            ApplyOwnArtwork(picker.FileName);
+        }catch(Exception ex){_status.Text="Cover konnte nicht geladen werden: "+ex.GetType().Name;}
+    }
+    private void ApplyOwnArtwork(string path){
+        if(_local.FilePath==null)throw new InvalidOperationException("Local audio required.");
+        var cover=RenaissanceArtwork.Load(path);
+        _ownCover=cover;_disc.SetPaletteImmediate(AlbumPalette.Analyze(cover));
+        _disc.SetTrack(_local.Playing,cover,true);RefreshOrbit();
+        _status.Text="Eigenes Cover geladen. Beim Titelwechsel wird es zurückgesetzt.";
+    }
+    internal void QaApplyOwnArtwork(string path)=>ApplyOwnArtwork(path);
+    internal BitmapSource? QaOwnArtwork=>_ownCover;
     private void OpenPath(string path,bool demo,float streamGain=1){
         _localRequest=_localEpoch.Advance();_local.Open(path,streamGain);_sourcePicker.IsEnabled=false;_demoLocal=demo;_line=-2;_result=new();RefreshRendering();
         try{_result=demo?LocalLyrics.Demo(Assets("demo_timing.json")):LocalLyrics.FromSidecar(path,_local.Duration);}catch(Exception ex){_status.Text="Lyrics-Import: "+ex.GetType().Name;_result=new();}
@@ -266,6 +283,14 @@ internal sealed class RenaissanceWindow : Window
         bool local=_local.FilePath!=null,playing=local?_local.Playing:_session?.Playing==true;
         _orbit?.UpdatePlayback(playing,local,local?_ownCover:null,local||(_session!=null&&(playing?_session.CanPause:_session.CanPlay)),!local&&_session?.CanPrev==true,!local&&_session?.CanNext==true);
     }
+    // Isolated QA only: exercise the integrated dock with a dedicated optional hotkey.
+    internal void QaShowOrbit(){_settings.OrbitHotkey="Ctrl+Alt+F11";ShowOrbit();}
+    internal bool QaOrbitTransition(string state){
+        if(_orbit==null)return false;
+        _orbit.QaSet(state);
+        return _orbit.QaState==state&&(state=="Hidden"?!_orbit.IsVisible&&!_orbit.QaRendering:_orbit.IsVisible&&_orbit.QaRendering);
+    }
+    internal string QaOrbitState=>_orbit?.QaState??"Absent";
     internal void QaOpenLocal(string path)=>OpenPath(path,false,0);
     internal void QaPauseOrResume()=>_local.Toggle();
     internal void QaSeek(double ms)=>_local.Seek(ms);
@@ -274,6 +299,8 @@ internal sealed class RenaissanceWindow : Window
     internal double QaPeak=>_bands.Max();
     internal double QaAngle=>_disc.RotationDegrees;
     internal bool QaRendering=>_renderSubscribed;
+    private long _qaRenderFrames;
+    internal long QaRenderFrames=>_qaRenderFrames;
     internal bool QaLocal=>_local.FilePath!=null;
     internal void QaSetHaloCallback(Action<double,double,double,double,double,double>? callback){
         if(callback==null){_disc.QaRendered=null;return;}
@@ -281,6 +308,7 @@ internal sealed class RenaissanceWindow : Window
     }
     private void Render(object? sender,EventArgs e){
         if(_closed||WindowState==WindowState.Minimized||!IsVisible){_lastTick=_motion.ElapsedTicks;return;}
+        if(_isolatedRun&&_renderSubscribed)_qaRenderFrames++;
         long tick=_motion.ElapsedTicks;double dt=Math.Clamp((tick-_lastTick)/(double)Stopwatch.Frequency,0,.2);_lastTick=tick;
         bool local=_local.FilePath!=null,playing=local?_local.Playing:_session?.Playing==true;
         double pos=local?_local.Position:_clock.At(Stopwatch.GetTimestamp()),dur=local?_local.Duration:_session?.Duration??0;

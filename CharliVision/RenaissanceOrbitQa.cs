@@ -41,7 +41,8 @@ internal static class OrbitQa
             // Only synthesize a chord while our own QA host is foreground and the
             // chosen chord is registered to this Orbit. Never release user-held keys.
             if(rebound&&orbit.QaRegistered){
-                host.Activate();await Task.Delay(150);
+                // Never steal focus from the user's current work for a QA hotkey test.
+                await Task.Delay(150);
                 IntPtr hostHandle=new WindowInteropHelper(host).Handle;
                 bool safe=GetForegroundWindow()==hostHandle&&KeysFree();
                 if(safe){
@@ -59,9 +60,12 @@ internal static class OrbitQa
             Save(orbit,Path.Combine(output,"orbit-open.png"));
             orbit.QaSet("Peek");await Task.Delay(100);orbit.QaSet("Open");await Task.Delay(350);
             Check("Reversible transition",orbit.QaState=="Open"&&orbit.QaControlsVisible);
-            await Task.Delay(3300);
-            log.WriteLine("MEASURE actual idle state after 3.3s="+orbit.QaState+"; pointer="+orbit.IsMouseOver+"; focus="+orbit.IsKeyboardFocusWithin);
-            Check("Idle timer respects actual pointer and focus",orbit.IsMouseOver||orbit.IsKeyboardFocusWithin||orbit.QaState=="Peek");
+            // Mouse movement can restart the real idle timer; allow scheduling slack.
+            for(int wait=0;wait<8&&orbit.QaState!="Peek";wait++)await Task.Delay(1000);
+            bool engaged=orbit.IsMouseOver||orbit.IsKeyboardFocusWithin||orbit.IsMouseCaptureWithin;
+            log.WriteLine("MEASURE actual idle state="+orbit.QaState+"; pointer="+orbit.IsMouseOver+"; focus="+orbit.IsKeyboardFocusWithin+"; capture="+orbit.IsMouseCaptureWithin);
+            if(engaged)log.WriteLine("NOT TESTED idle collapse: pointer, focus or mouse capture remains in dock");
+            else Check("Idle timer collapses when not engaged",orbit.QaState=="Peek");
             orbit.QaSet("Hidden");await Task.Delay(100);
             Check("HIDDEN stops rendering",!orbit.IsVisible&&!orbit.QaRendering);
             orbit.QaSet("Peek");await Task.Delay(300);
@@ -71,6 +75,19 @@ internal static class OrbitQa
             Check("50% scale real window",rect.Right-rect.Left>0&&rect.Bottom<=screen.WorkingArea.Bottom+2);
             orbit.Configure(1.5,true);await Task.Delay(200);GetWindowRect(handle,out rect);
             Check("150% scale stays inside WorkArea",rect.Right<=screen.WorkingArea.Right&&rect.Top>=screen.WorkingArea.Top&&rect.Bottom<=screen.WorkingArea.Bottom+2);
+            // Move only the isolated QA host; never change monitor settings or other windows.
+            orbit.Configure(1,true);
+            var hostHandleForScreens=new WindowInteropHelper(host).Handle;
+            var screens=System.Windows.Forms.Screen.AllScreens;
+            log.WriteLine("Connected screens="+screens.Length);
+            for(int i=0;i<screens.Length;i++){
+                var area=screens[i].WorkingArea;
+                bool moved=SetWindowPos(hostHandleForScreens,IntPtr.Zero,area.Left+40,area.Top+40,0,0,0x0001|0x0004|0x0010);
+                await Task.Delay(400);
+                bool got=GetWindowRect(handle,out rect);
+                Check("ORBIT follows QA host on screen "+(i+1),moved&&got&&Math.Abs(rect.Left-area.Left)<=2&&Math.Abs(rect.Bottom-area.Bottom)<=2&&rect.Right<=area.Right&&rect.Top>=area.Top);
+                log.WriteLine($"SCREEN {i+1} workarea={area.Left},{area.Top},{area.Right},{area.Bottom} orbit={rect.Left},{rect.Top},{rect.Right},{rect.Bottom}");
+            }
             orbit.Close();orbit=null;
             bool free=RegisterHotKey(IntPtr.Zero,922,0x4003,0x79);if(free)UnregisterHotKey(IntPtr.Zero,922);
             Check("Registered alternate released on close",free);
@@ -94,6 +111,7 @@ internal static class OrbitQa
     [DllImport("user32.dll")]private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")]private static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
     [DllImport("user32.dll")]private static extern bool GetWindowRect(IntPtr h,out RECT rect);
+    [DllImport("user32.dll")]private static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
     [DllImport("user32.dll")]private static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);
     [DllImport("user32.dll")]private static extern bool UnregisterHotKey(IntPtr hwnd,int id);
 }
