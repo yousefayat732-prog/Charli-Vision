@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Collections.Generic;
 using Windows.Media.Control;
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 
@@ -16,20 +17,26 @@ internal sealed class MediaBroker : IDisposable
 {
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
-    private long _epoch;private string _identity="";private string _source="";private volatile bool _dirty=true; private bool _disposed;
+    private long _epoch;private string _identity="";private string _source="";private long _revision; private bool _disposed; private string? _selected; internal string[] Sources{get;private set;}=Array.Empty<string>(); internal void Select(string? source){_selected=source;Interlocked.Increment(ref _revision);}
     internal async Task<SessionView?> ReadAsync(){
         if(_disposed)return null;
-        _manager??=await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+        _manager??=await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
         if(!_subscribed){_manager.SessionsChanged+=ManagerChanged;_manager.CurrentSessionChanged+=CurrentChanged;_subscribed=true;}
         var all=_manager.GetSessions();
-        var chosen=all.FirstOrDefault(x=>x.GetPlaybackInfo().PlaybackStatus==GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)??_manager.GetCurrentSession()??all.FirstOrDefault();
+        Sources=all.Select(x=>x.SourceAppUserModelId).Distinct(StringComparer.Ordinal).OrderBy(x=>x).ToArray();
+        var current=_manager.GetCurrentSession();
+        var chosen=(_selected==null?null:all.FirstOrDefault(x=>x.SourceAppUserModelId==_selected))
+            ??(current?.GetPlaybackInfo().PlaybackStatus==GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing?current:null)
+            ??all.FirstOrDefault(x=>x.SourceAppUserModelId==_source&&x.GetPlaybackInfo().PlaybackStatus==GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+            ??all.FirstOrDefault(x=>x.GetPlaybackInfo().PlaybackStatus==GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+            ??all.FirstOrDefault(x=>x.SourceAppUserModelId==_source)??current??all.FirstOrDefault();
         if(!ReferenceEquals(chosen,_session)){
             Detach();_session=chosen;string id=chosen?.SourceAppUserModelId??"";if(id!=_source){_source=id;_identity="";_epoch++;}
             if(chosen!=null){chosen.MediaPropertiesChanged+=MediaChanged;chosen.PlaybackInfoChanged+=PlaybackChanged;chosen.TimelinePropertiesChanged+=TimelineChanged;}
         }
         if(chosen==null){_identity="";return null;}
-        var p=await chosen.TryGetMediaPropertiesAsync();
-        if(_disposed||!ReferenceEquals(chosen,_session))return null;
+        long revision=Interlocked.Read(ref _revision);var p=await chosen.TryGetMediaPropertiesAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        if(_disposed||!ReferenceEquals(chosen,_session)||revision!=Interlocked.Read(ref _revision))return null;
         string key=chosen.SourceAppUserModelId+"|"+p.Title+"|"+p.Artist+"|"+p.AlbumTitle;
         if(key!=_identity){_identity=key;_epoch++;}
         var info=chosen.GetPlaybackInfo();var t=chosen.GetTimelineProperties();var c=info.Controls;
@@ -37,15 +44,15 @@ internal sealed class MediaBroker : IDisposable
         double? duration=t.EndTime>TimeSpan.Zero?t.EndTime.TotalMilliseconds:null;
         double position=t.Position.TotalMilliseconds;
         if(playing){var age=(DateTimeOffset.UtcNow-t.LastUpdatedTime).TotalMilliseconds;if(age>=0&&age<10000)position+=age*(info.PlaybackRate??1);}
-        if(_dirty)_dirty=false;
+        
         return new(chosen.SourceAppUserModelId,p.Title??"",p.Artist??"",p.AlbumTitle??"",playing,position,duration,info.PlaybackRate??1,c.IsPlayEnabled,c.IsPauseEnabled,c.IsNextEnabled,c.IsPreviousEnabled,c.IsPlaybackPositionEnabled,_epoch);
     }
     private bool _subscribed;
-    private void ManagerChanged(GlobalSystemMediaTransportControlsSessionManager s,SessionsChangedEventArgs e)=>_dirty=true;
-    private void CurrentChanged(GlobalSystemMediaTransportControlsSessionManager s,CurrentSessionChangedEventArgs e)=>_dirty=true;
-    private void MediaChanged(GlobalSystemMediaTransportControlsSession s,MediaPropertiesChangedEventArgs e)=>_dirty=true;
-    private void PlaybackChanged(GlobalSystemMediaTransportControlsSession s,PlaybackInfoChangedEventArgs e)=>_dirty=true;
-    private void TimelineChanged(GlobalSystemMediaTransportControlsSession s,TimelinePropertiesChangedEventArgs e)=>_dirty=true;
+    private void ManagerChanged(GlobalSystemMediaTransportControlsSessionManager s,SessionsChangedEventArgs e)=>Interlocked.Increment(ref _revision);
+    private void CurrentChanged(GlobalSystemMediaTransportControlsSessionManager s,CurrentSessionChangedEventArgs e)=>Interlocked.Increment(ref _revision);
+    private void MediaChanged(GlobalSystemMediaTransportControlsSession s,MediaPropertiesChangedEventArgs e)=>Interlocked.Increment(ref _revision);
+    private void PlaybackChanged(GlobalSystemMediaTransportControlsSession s,PlaybackInfoChangedEventArgs e)=>Interlocked.Increment(ref _revision);
+    private void TimelineChanged(GlobalSystemMediaTransportControlsSession s,TimelinePropertiesChangedEventArgs e)=>Interlocked.Increment(ref _revision);
     private void Detach(){if(_session==null)return;_session.MediaPropertiesChanged-=MediaChanged;_session.PlaybackInfoChanged-=PlaybackChanged;_session.TimelinePropertiesChanged-=TimelineChanged;}
     internal async Task<bool> Command(string command,double position=0){
         var s=_session;if(s==null)return false;var c=s.GetPlaybackInfo().Controls;
@@ -62,32 +69,69 @@ internal sealed class MediaBroker : IDisposable
 internal sealed class LocalPlayer : IDisposable
 {
     private AudioFileReader? _reader;private WaveOutEvent? _output;private AudioEngine? _audio;
-    private readonly object _gate=new();private long _baseBytes;
+    private Tap? _tap;
+    private long _baseBytes;private float _streamGain=1;
     internal string? FilePath{get;private set;}
     internal bool Playing=>_output?.PlaybackState==PlaybackState.Playing;
     internal double Duration=>_reader?.TotalTime.TotalMilliseconds??0;
-    internal double Position{get{lock(_gate){if(_reader==null||_output==null)return 0;return Math.Clamp((_baseBytes+_output.GetPosition())*1000.0/_reader.WaveFormat.AverageBytesPerSecond,0,Duration);}}}
-    internal void Open(string path){
-        Dispose();try{_reader=new AudioFileReader(path);_audio=new AudioEngine{HyperPulseEnabled=true};_output=new WaveOutEvent{DesiredLatency=80,NumberOfBuffers=3};
-        _output.Init(new Tap(_reader,_audio));_baseBytes=0;FilePath=path;_output.Play();}catch{Dispose();throw;}
+    internal double Position{
+        get{
+            if(_reader==null||_output==null)return 0;
+            return Math.Clamp((_baseBytes+_output.GetPosition())*1000.0/_reader.WaveFormat.AverageBytesPerSecond,0,Duration);
+        }
     }
-    internal void Toggle(){if(_output==null)return;if(Playing)_output.Pause();else _output.Play();}
+    internal void Open(string path,float streamGain=1){
+        Dispose();try{_reader=new AudioFileReader(path);_streamGain=Math.Clamp(streamGain,0,1);_baseBytes=0;CreateOutput();FilePath=path;_output!.Play();}catch{Dispose();throw;}
+    }
+    private void CreateOutput(){
+        _audio=new AudioEngine{HyperPulseEnabled=true};
+        _tap=new Tap(_reader!,_audio,_baseBytes,_streamGain);
+        _output=new WaveOutEvent{DesiredLatency=80,NumberOfBuffers=3};
+        // Explicit float provider: device byte clock and reader byte clock have identical units.
+        _output.Init(new SampleToWaveProvider(_tap));
+    }
+    internal void Toggle(){
+        if(_output==null)return;
+        if(Playing)_output.Pause();
+        else {if(Position>=Duration-30)Seek(0);_output!.Play();}
+    }
     internal void Seek(double position){
         if(_reader==null||_output==null)return;
-        // Recreate output to clear queued audio, then reset analysis.
-        bool was=Playing;_output.Stop();_output.Dispose();_audio?.Dispose();_reader.CurrentTime=TimeSpan.FromMilliseconds(Math.Clamp(position,0,Duration));_baseBytes=_reader.Position;
-        _audio=new AudioEngine{HyperPulseEnabled=true};_output=new WaveOutEvent{DesiredLatency=80,NumberOfBuffers=3};_output.Init(new Tap(_reader,_audio));if(was)_output.Play();
+        bool was=Playing;ReleaseOutput();
+        try{_reader.CurrentTime=TimeSpan.FromMilliseconds(Math.Clamp(position,0,Duration));_baseBytes=_reader.Position;CreateOutput();if(was)_output!.Play();}catch{Dispose();throw;}
     }
-    internal void Snapshot(float[] values){if(Playing&&_audio!=null)_audio.SnapshotInto(values);else Array.Clear(values);}
-    public void Dispose(){_output?.Stop();_output?.Dispose();_output=null;_reader?.Dispose();_reader=null;_audio?.Dispose();_audio=null;FilePath=null;}
+    internal void Snapshot(float[] values){
+        if(!Playing||_tap==null||_reader==null){Array.Clear(values);return;}
+        _tap.At((long)(Position*_reader.WaveFormat.AverageBytesPerSecond/1000),values);
+    }
+    private void ReleaseOutput(){_output?.Stop();_output?.Dispose();_output=null;_audio?.Dispose();_audio=null;_tap=null;}
+    public void Dispose(){ReleaseOutput();_reader?.Dispose();_reader=null;FilePath=null;}
     private sealed class Tap : ISampleProvider{
         private readonly ISampleProvider _source;private readonly AudioEngine _engine;
-        internal Tap(ISampleProvider source,AudioEngine engine){_source=source;_engine=engine;}
+        private readonly float _gain;private long _bytes;
+        private readonly object _gate=new();private const int Capacity=64;
+        private readonly float[][] _history=Enumerable.Range(0,Capacity).Select(_=>new float[92]).ToArray();
+        private readonly long[] _ends=new long[Capacity];
+        private int _next,_count;private float[] _block=Array.Empty<float>();
+        internal Tap(ISampleProvider source,AudioEngine engine,long start,float gain){_source=source;_engine=engine;_bytes=start;_gain=gain;}
         public WaveFormat WaveFormat=>_source.WaveFormat;
         public int Read(float[] buffer,int offset,int count){
             int n=_source.Read(buffer,offset,count);
-            if(n>0){var block=new float[n];Array.Copy(buffer,offset,block,0,n);_engine.ProcessInterleavedSamplesForTest(block,WaveFormat.Channels,WaveFormat.SampleRate);}
+            if(n>0){
+                if(_block.Length!=n)_block=new float[n];
+                Array.Copy(buffer,offset,_block,0,n);
+                _engine.ProcessInterleavedSamplesForTest(_block,WaveFormat.Channels,WaveFormat.SampleRate);
+                _bytes+=n*sizeof(float);
+                lock(_gate){_engine.SnapshotInto(_history[_next]);_ends[_next]=_bytes;_next=(_next+1)%Capacity;_count=Math.Min(Capacity,_count+1);}
+                if(_gain!=1)for(int i=offset;i<offset+n;i++)buffer[i]*=_gain;
+            }
             return n;
+        }
+        internal void At(long bytes,float[] dest){
+            lock(_gate){
+                for(int age=0;age<_count;age++){int i=(_next-1-age+Capacity)%Capacity;if(_ends[i]<=bytes){Array.Copy(_history[i],dest,92);return;}}
+                Array.Clear(dest);
+            }
         }
     }
 }
@@ -97,6 +141,8 @@ internal sealed class LocalLyrics
 {
     internal string Tier{get;private set;}="UNAVAILABLE";
     internal LineTiming[] Lines{get;private set;}=Array.Empty<LineTiming>();
+    internal LocalLyrics WithTier(string tier)=>new LocalLyrics{Tier=tier,Lines=Lines};
+    internal static LocalLyrics Plain(string text,double duration)=>new LocalLyrics{Tier="PLAIN_LYRICS",Lines=text.Split('\n').Take(500).Select(t=>new LineTiming(t.TrimEnd('\r'),0,duration,Array.Empty<WordTiming>())).ToArray()};
     internal static LocalLyrics FromLrc(string path,double duration){
         var result=new LocalLyrics();if(!File.Exists(path))return result;
         if(new FileInfo(path).Length>262144)throw new InvalidDataException("Lyrics file exceeds limit");
@@ -121,11 +167,8 @@ internal sealed class LocalLyrics
             if(ext==".txt"){var text=File.ReadAllText(path);if(!string.IsNullOrWhiteSpace(text))return new LocalLyrics{Tier="PLAIN_LYRICS",Lines=text.Split('\n').Take(500).Select(t=>new LineTiming(t.TrimEnd('\r'),0,duration,Array.Empty<WordTiming>())).ToArray()};continue;}
             string raw=File.ReadAllText(path);IReadOnlyList<LyricLine> parsed;
             if(ext==".ttml")parsed=BetterLyricsTtml.Parse(raw,TimeSpan.FromMilliseconds(duration));
-            else if(ext==".yaml"||ext==".yml"){
-                // Restrict legacy parser to bounded, simple authoring documents.
-                if(raw.Split('\n').Length>10000||raw.Contains('\t')||raw.IndexOfAny(new[]{'&','*','!','{','}','[',']'})>=0||raw.Split('\n').Any(x=>x.Length-x.TrimStart(' ').Length>32))continue;
-                parsed=WordLyricsParser.ParseLyricsfile(raw);
-            }else parsed=LyricsService.ParseLrc(raw);
+            else if(ext==".yaml"||ext==".yml")parsed=RenaissanceLyricParsers.Yaml(raw);
+            else parsed=RenaissanceLyricParsers.Lrc(raw);
             var result=Validate(parsed,duration);
             if(result.Lines.Length>0)return result;
         }
@@ -133,7 +176,7 @@ internal sealed class LocalLyrics
     }
     internal static LocalLyrics Validate(IReadOnlyList<LyricLine> source,double duration){
         if(!double.IsFinite(duration)||duration<=0)return new LocalLyrics();
-        var rows=source.Where(x=>x.Time.TotalMilliseconds>=0&&x.Time.TotalMilliseconds<duration&&!string.IsNullOrWhiteSpace(x.Text)&&x.Text.Length<=400).Take(500).OrderBy(x=>x.Time).ToArray();
+        var rows=source.Where(x=>x.Time.TotalMilliseconds>=0&&x.Time.TotalMilliseconds<duration&&!string.IsNullOrWhiteSpace(x.Text)&&x.Text.Length<=400).Take(500).GroupBy(x=>x.Time).OrderBy(g=>g.Key).Select(g=>g.Count()==1?g.First():new LyricLine(g.Key,string.Join(Environment.NewLine,g.Select(x=>x.Text)),null)).ToArray();
         var lines=new List<LineTiming>();bool allWords=true;
         for(int i=0;i<rows.Length;i++){
             var row=rows[i];double start=row.Time.TotalMilliseconds,end=i+1<rows.Length?rows[i+1].Time.TotalMilliseconds:duration;
@@ -143,7 +186,7 @@ internal sealed class LocalLyrics
                 double a=w.Start.TotalMilliseconds,b=w.End?.TotalMilliseconds??-1;
                 if(a<last||b<=a||b>end||string.IsNullOrEmpty(w.Text)){valid=false;break;}words.Add(new(w.Text,a,b));last=b;
             }
-            valid &= Identity.Normal(string.Concat(words.Select(w=>w.Text)))==Identity.Normal(row.Text);
+            valid &= RenaissanceLyricParsers.SameText(string.Concat(words.Select(w=>w.Text)),row.Text)&&RenaissanceLyricParsers.WholeGraphemes(words.Select(w=>w.Text));
             allWords &= valid;
             lines.Add(new(row.Text,start,end,valid?words.ToArray():Array.Empty<WordTiming>()));
         }

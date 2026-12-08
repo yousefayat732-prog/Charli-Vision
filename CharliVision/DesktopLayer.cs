@@ -57,7 +57,7 @@ public sealed class DesktopLayer : IDisposable
 
 	private static readonly nint HWND_NOTOPMOST = new IntPtr(-2);
 
-	private readonly Window _window;
+	private readonly Window _window; private readonly bool _allowActivation;
 
 	private readonly Dispatcher _dispatcher;
 
@@ -77,9 +77,9 @@ public sealed class DesktopLayer : IDisposable
 
 	private bool _disposed;
 
-	public DesktopLayer(Window window)
+	public DesktopLayer(Window window,bool allowActivation=false)
 	{
-		_window = window;
+		_window = window; _allowActivation=allowActivation;
 		_dispatcher = window.Dispatcher;
 	}
 
@@ -139,7 +139,7 @@ public sealed class DesktopLayer : IDisposable
 		try
 		{
 			int windowLong = GetWindowLong(_hwnd, -20);
-			windowLong = (windowLong | 0x8000000 | 0x80) & -262145;
+			windowLong = (windowLong | 0x80) & -262145; if(_allowActivation)windowLong &= ~0x8000000;else windowLong |= 0x8000000;
 			SetWindowLong(_hwnd, -20, windowLong);
 			if ((windowLong & 8) != 0)
 			{

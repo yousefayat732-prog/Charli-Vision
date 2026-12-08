@@ -13,6 +13,11 @@ internal static class Program
         VelopackApp.Build().SetAutoApplyOnStartup(autoApply:false).Run();
         if(args.Length==2&&args[0]=="--renaissance-core-qa"){Environment.ExitCode=CoreQa.Run(args[1]);return;}
         if(args.Length==3&&args[0]=="--renaissance-render-qa"){var qaApp=new Application();Environment.ExitCode=RenaissanceQa.Run(args[1],args[2]);qaApp.Shutdown();return;}
+        if(args.Length==3&&args[0]=="--renaissance-playback-qa"&&Environment.GetEnvironmentVariable("CHARLI_RENAISSANCE_QA")=="1"){Environment.ExitCode=PlaybackQa.Run(args[1],args[2]).GetAwaiter().GetResult();return;}
+        if(args.Length==3&&args[0]=="--renaissance-parser-qa"&&Environment.GetEnvironmentVariable("CHARLI_RENAISSANCE_QA")=="1"){Environment.ExitCode=ParserQa.Run(args[1],args[2]);return;}
+        if(args.Length==2&&args[0]=="--renaissance-orbit-qa"&&Environment.GetEnvironmentVariable("CHARLI_RENAISSANCE_QA")=="1"){var testApp=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};testApp.Startup+=async(_,_)=>{int result=await OrbitQa.Run(args[1]);testApp.Shutdown(result);};Environment.ExitCode=testApp.Run();return;}
+        if(args.Length==2&&args[0]=="--renaissance-resolver-qa"&&Environment.GetEnvironmentVariable("CHARLI_RENAISSANCE_QA")=="1"){Environment.ExitCode=ResolverQa.Run(args[1]).GetAwaiter().GetResult();return;}
+        if(args.Length==3&&args[0]=="--renaissance-integration-qa"&&Environment.GetEnvironmentVariable("CHARLI_RENAISSANCE_QA")=="1"){var testApp=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};testApp.Startup+=async(_,_)=>{int result=await IntegrationQa.Run(args[1],args[2]);testApp.Shutdown(result);};Environment.ExitCode=testApp.Run();return;}
         using var mutex=new Mutex(true,"Local\\CharliVisionRenaissanceV13",out bool owns);
         if(!owns){MessageBox.Show("Renaissance läuft bereits.","Charli Vision");return;}
         try{
